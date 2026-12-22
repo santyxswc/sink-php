@@ -9,6 +9,7 @@ package taint
 
 import (
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ type unit struct {
 	// variants and the parameters worth knowing.
 	base     *unit
 	variants map[string]*unit
-	named    int // the variants for the name of an element
+	covered  bool // every call of it goes to a variant: it is not analyzed for any argument (see variant.go)
+	named    int  // the variants for the name of an element
 	switches []choice
 	study    sync.Once
 
@@ -118,6 +120,7 @@ type program struct {
 
 	given map[string]map[string]string // the class of what properties are given (see receiver.go)
 
+	numbers  map[string]string // the numbers that constants stand for, by name; empty when it is not one (see number.go)
 	patterns map[string]string // the constants that hold a regular expression, by name (see pattern.go)
 	pieces   map[string]string // the other texts too, for the expressions put together from them
 
@@ -315,6 +318,16 @@ func (p *program) propertyClass(class, name string) string {
 	return out
 }
 
+// isTest reports whether a file belongs to the tests of a program.
+func isTest(path string) bool {
+	path = strings.ToLower(path)
+	if strings.HasSuffix(path, "test.php") {
+		return true
+	}
+	dir := "/" + path
+	return strings.Contains(dir, "/tests/") || strings.Contains(dir, "/test/")
+}
+
 // function returns the functions with a name. When the calling file
 // declares one, that one wins: two scripts that are never loaded together
 // may each declare their own.
@@ -322,6 +335,12 @@ func (p *program) function(name string, from *ir.File) []*unit {
 	all := p.funcs[name]
 	if len(all) < 2 {
 		return all
+	}
+	if !isTest(from.Path) {
+		// The tests of a program declare functions that stand for its own.
+		if own := slices.DeleteFunc(slices.Clone(all), func(u *unit) bool { return isTest(u.file.Path) }); len(own) > 0 {
+			all = own
+		}
 	}
 	var local []*unit
 	for _, u := range all {

@@ -427,6 +427,9 @@ func (s *schedule) build(prog *program) {
 
 // push queues a unit for analysis unless it is waiting already.
 func (s *schedule) push(u *unit) {
+	if u.covered {
+		return
+	}
 	if !u.queued {
 		u.queued = true
 		s.waiting[u.rank] = append(s.waiting[u.rank], u)

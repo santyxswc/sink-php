@@ -59,6 +59,7 @@ type analysis struct {
 	tempTypes  map[int]string    // class of the temporaries assigned by "new"
 	varFuncs   map[string]int    // closure held by the variables that only ever hold one, by index in file.Functions
 	tempFuncs  map[int]int       // closure held by the temporaries that create one
+	starts     map[int]string    // what the texts put together here start with, by temporary (see keyStart)
 	valueKinds map[cellID]string // the type of what only ever holds one
 	tempKeys   []string
 	mergeKeys  []string
@@ -750,6 +751,9 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 		f = f.step(a.path, span, "assigned to `"+dst.String()+"`")
 	}
 	a.keep(dst, f)
+	if a.keptApart(dst) {
+		return
+	}
 	key := a.key(dst)
 	if len(dst.Path) == 0 {
 		e.set(key, cell{whole: f})
@@ -792,16 +796,24 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 // request, up to where the source fixes it.
 func storedName(path []ir.Accessor) string {
 	name, _ := fieldPath(path)
-	for i, part := range strings.Split(name, nested) {
-		if part != anyElement && part != anyKey {
-			continue
+	parts := strings.Split(name, nested)
+	for i, part := range parts {
+		switch {
+		case part != anyElement && part != anyKey:
+		case part == anyElement && path[i].Kind == ir.AccIndex && path[i].Name != "":
+			parts[i] = "[" + path[i].Name + startOnly
+		default:
+			return strings.Join(parts[:i], nested)
 		}
-		if i == 0 {
-			return ""
-		}
-		return strings.Join(strings.Split(name, nested)[:i], nested)
 	}
-	return name
+	return strings.Join(parts, nested)
+}
+
+// keptApart reports whether a place is an element of a variable that outlives
+// the request, under a key of which only the start is known. A read finds it in
+// the store. In the variable itself it would be under any key.
+func (a *analysis) keptApart(dst ir.Place) bool {
+	return dst.Root == ir.RootVar && a.eng.stores[dst.Name] && strings.Contains(storedName(dst.Path), startOnly)
 }
 
 // keep records the request data written to a variable that outlives the
@@ -838,6 +850,9 @@ func (a *analysis) weakWrite(e *env, v ir.Value, f fact) {
 	}
 	a.unguard(e, dst)
 	a.keep(dst, f)
+	if a.keptApart(dst) {
+		return
+	}
 	key := a.key(dst)
 	c := e.m[key]
 	name, _ := fieldPath(dst.Path)

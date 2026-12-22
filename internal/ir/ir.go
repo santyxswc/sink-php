@@ -42,6 +42,11 @@ const (
 type Const struct {
 	Kind ConstKind
 	Text string
+
+	// Alias is the other way to write a constant that stands for a number:
+	// the number of a ConstName, the name a ConstInt was given by. The
+	// analysis sets it.
+	Alias string
 }
 
 func (Const) isValue() {}
@@ -86,8 +91,8 @@ const (
 // changing the representation.
 type Accessor struct {
 	Kind AccessorKind
-	Name string
-	Key  Value // AccIndex always; AccProp and AccStaticProp only when computed
+	Name string // of the property; for AccIndex, the text that a computed key is known to start with
+	Key  Value  // AccIndex always; AccProp and AccStaticProp only when computed
 }
 
 // Var returns the place of a named variable.
@@ -261,7 +266,8 @@ type Param struct {
 	Type     string // as written; empty when absent
 	Class    string // resolved class name when the type is one class, as in "Foo $x" or "?Foo $x"
 	Promoted bool   // constructor promotion: also assigned to $this->Name on entry
-	Default  *Const // the default value when it is a literal; nil when absent or computed
+	Optional bool   // it has a default value
+	Default  *Const // the default value when it is a literal or a named constant; nil when absent or computed
 }
 
 // Capture is a variable a closure takes from the scope that creates it.

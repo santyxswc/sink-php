@@ -515,6 +515,8 @@ at random, and each was read in the code along its trace. Nothing was run.
 | Third, seed 20261224 | during v0.7.0, with fields followed across calls | 88 / 155 | 30 + 30 | 11 | 1 | 47 |
 | None | v0.7.0, with the causes of the third sample marked below | 76 / 113 | | | | |
 | Fourth, seed 20261225, **two other projects**: FreshRSS 1.31.0 / Piwigo 16.5.0 | after v0.7.0 | 223 / 920 | 30 + 30 | 0 | 4 | 56 |
+| Fifth, seed 20261226, **two other projects again**: Cacti 1.2.31 / osTicket 1.18.5 | after v0.7.0, with the causes of the fourth sample fixed as marked below | 2083 / 3559 | 30 + 30 | 0 | 0 | 60 |
+| None, Cacti / osTicket | the same, with the causes of the fifth sample fixed as marked below | 400 / 675 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -543,6 +545,26 @@ false positives:
 | A validator of the program that answers true or false. Fixed afterwards | 3 |
 | All the superglobals are escaped when the program starts. Fixed afterwards | 3 |
 | Others | 4 |
+
+The fifth sample asks the same question again, once most causes of the fourth
+were fixed, on two applications that the tool had never seen. **The answer did
+not change: none of its 60 findings was real**, and the 95% interval goes from
+0% to 6%. Each unknown code base has brought causes of its own, and a few of
+them explain most of its findings:
+
+| Cause in the fifth sample | Findings |
+|---------------------------|----------|
+| The key of a session element is put together (`'page_' . $id`) or comes in a parameter, and was taken for any key: what one page kept there came out of the user name. Mostly fixed afterwards; open when the key comes inside an array of options | 38 |
+| An escape function of the program was not recognized: its tests declare another one with that name that does nothing, or a `catch` that nothing reaches returns the text. Fixed afterwards | 8 |
+| Text printed into an output buffer that the function returns. Fixed afterwards | 4 |
+| One property taints the whole object | 3 |
+| A constant or a default picks a branch of a helper. Fixed afterwards for the ones that stand for a number | 3 |
+| Others: a function nobody calls, a list of allowed values, `%d`, a table of functions | 4 |
+
+After those changes, 34 of the 60 are gone, 17 are still reported on the same
+line from another source, and 9 are as they were. The two projects went from
+5,642 findings to 1,075. No precision is given for that version: it was
+improved on this sample.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

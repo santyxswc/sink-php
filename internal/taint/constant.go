@@ -43,6 +43,9 @@ type known struct {
 
 // knownConst returns what a literal says.
 func knownConst(c ir.Const) (known, bool) {
+	if c.Kind == ir.ConstName && c.Alias != "" {
+		return known{c: ir.Const{Kind: ir.ConstInt, Text: c.Alias, Alias: c.Text}}, true
+	}
 	return known{c: c}, c.Kind != ir.ConstName && c.Kind != ir.ConstFloat
 }
 
@@ -214,14 +217,60 @@ func (p *program) fold(fn *ir.Function, params map[string]known) *ir.Function {
 			}
 			blocks[i] = f.rewrite(blk, in[i])
 		}
-		if slices.Equal(blocks, f.fn.Blocks) {
-			break
-		}
+		same := slices.Equal(blocks, f.fn.Blocks)
 		out := *f.fn
 		out.Blocks = blocks
+		was := f.fn
 		f.fn = &out
+		if !f.thread(in, reached) && same {
+			f.fn = was
+			break
+		}
 	}
 	return f.fn
+}
+
+// thread sends a block that sets the variable a branch depends on straight to
+// where that branch goes, and reports whether there was one: after $again = false; at the end of a loop such as
+// while ($again) { ... } comes what is after the loop, not another round.
+func (f *folding) thread(in []map[cellID]known, reached []bool) bool {
+	ways := map[int]int{}
+	for i, blk := range f.fn.Blocks {
+		if !reached[i] || blk.Term.Kind != ir.TermJump {
+			continue
+		}
+		branch := f.fn.Blocks[blk.Term.Succs[0]]
+		if len(branch.Instrs) > 0 || branch.Term.Kind != ir.TermBranch {
+			continue
+		}
+		st := f.start(blk, in[i])
+		for j := range blk.Instrs {
+			f.step(st, &blk.Instrs[j])
+		}
+		if k, ok := value(st, branch.Term.Cond); ok && k.detail == exactly {
+			if yes, sure := truth(k.c); sure && yes {
+				ways[i] = branch.Term.Succs[0]
+			} else if sure {
+				ways[i] = branch.Term.Succs[1]
+			}
+		}
+	}
+	if len(ways) == 0 {
+		return false
+	}
+	// The edges are other ones, and what is known of them is computed again.
+	for i, blk := range f.fn.Blocks {
+		own := *blk
+		own.Term.Succs = slices.Clone(blk.Term.Succs)
+		own.Handlers = slices.Clone(blk.Handlers)
+		if to, ok := ways[i]; ok {
+			own.Term.Succs[0] = to
+		}
+		f.fn.Blocks[i] = &own
+	}
+	f.fn.Finish()
+	f.survey()
+	return true
 }
 
 // worthFolding reports whether a function may have anything to write in: a
@@ -232,6 +281,9 @@ func worthFolding(fn *ir.Function) bool {
 	arrays := map[int]bool{}
 	for _, blk := range fn.Blocks {
 		for i := range blk.Instrs {
+			if in := &blk.Instrs[i]; in.Dst != nil && keptUnder(*in.Dst) || slices.ContainsFunc(in.Args, keptUnder) {
+				return true
+			}
 			switch in := &blk.Instrs[i]; in.Op {
 			case ir.OpVarRead, ir.OpVarWrite:
 				return true
@@ -263,6 +315,16 @@ func worthFolding(fn *ir.Function) bool {
 		}
 	}
 	return false
+}
+
+// keptUnder reports whether a value is an element of the session under a key
+// that is computed: what it starts with tells it apart from others.
+func keptUnder(v ir.Value) bool {
+	p, ok := v.(ir.Place)
+	return ok && p.Root == ir.RootVar && p.Name == "_SESSION" && slices.ContainsFunc(p.Path, func(acc ir.Accessor) bool {
+		_, computed := acc.Key.(ir.Place)
+		return computed
+	})
 }
 
 // survey finds the variables that cannot be followed.
@@ -523,6 +585,13 @@ func (f *folding) result(st map[cellID]known, in *ir.Instr) (known, bool) {
 			return boolean(!same)
 		}
 	case ir.OpCall:
+		if format, ok := constString(in.Args, 0); ok && calledFunction(in) == "sprintf" && f.prog.builtin(in.Call) {
+			start, _, more := strings.Cut(format, "%")
+			if more {
+				return known{detail: starting, c: ir.Str(start)}, true
+			}
+			break
+		}
 		if !f.prog.builtin(in.Call) || len(in.Args) != 1 || in.Call.ArgInfo != nil && in.Call.ArgInfo[0].Spread {
 			break
 		}
@@ -652,6 +721,9 @@ func operand(st map[cellID]known, v ir.Value) (ir.Value, bool) {
 		return v, false
 	}
 	if k, has := value(st, p); has {
+		if k.detail == exactly && k.c.Kind == ir.ConstInt && k.c.Alias != "" {
+			return ir.Const{Kind: ir.ConstName, Text: k.c.Alias, Alias: k.c.Text}, true // as it was written
+		}
 		if k.detail == exactly {
 			return k.c, true
 		}
@@ -670,20 +742,26 @@ func constantKeys(st map[cellID]known, p ir.Place) (ir.Place, bool) {
 			continue
 		}
 		k, has := value(st, key)
-		if !has || k.detail != exactly {
+		if !has {
 			continue
 		}
 		text, all := k.text()
-		if !all {
+		start := !all && text != "" && acc.Kind == ir.AccIndex && acc.Name != text
+		if !start && (!all || k.detail != exactly) {
 			continue
 		}
 		if !changed {
 			p.Path = slices.Clone(p.Path)
 			changed = true
 		}
-		if acc.Kind == ir.AccIndex {
+		switch {
+		case start: // the key stays, and what it starts with is noted
+			p.Path[i].Name = text
+			continue
+		case acc.Kind == ir.AccIndex:
+			p.Path[i].Name = ""
 			p.Path[i].Key = ir.Const{Kind: ir.ConstString, Text: text}
-		} else {
+		default:
 			p.Path[i].Key, p.Path[i].Name = nil, text
 		}
 	}
@@ -962,19 +1040,20 @@ func (p *program) prepare(workers int) {
 		p.noteGlobals(u.source)
 	}
 	p.findPatterns()
+	p.findNumbers()
 	parallel(workers, len(p.units), func(i int) {
 		u := p.units[i]
-		u.source = p.fold(p.withPatterns(u.source), nil)
+		u.source = p.fold(p.withNumbers(p.withPatterns(u.source)), nil)
 		u.fn = p.shaped(u.file, u.source)
 	})
 	p.findPrefixes(p.units)
 }
 
 // shaped returns the function that the analysis runs on, with what PHP does
-// on its own made explicit: the calls of callbacks, the answers of a return
-// and what a loop leaves in an array.
+// on its own made explicit: the calls of callbacks, the answers of a return,
+// what a loop leaves in an array and what is printed into a buffer.
 func (p *program) shaped(file *ir.File, fn *ir.Function) *ir.Function {
-	return p.withLoops(splitReturns(p.withCallbacks(file, fn)))
+	return p.withLoops(splitReturns(p.withBuffers(p.withoutIdleCatches(p.withCallbacks(file, fn)))))
 }
 
 // noteGlobals records the global variables that a function may write.

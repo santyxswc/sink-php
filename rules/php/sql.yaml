@@ -5,67 +5,84 @@
 version: 1
 
 sinks:
+  # "result: rows" says that what the call returns is made of the rows, not of
+  # the text of the query.
+
   # mysqli, procedural: the link comes first, the query second.
   - id: php.mysqli-query
     function: mysqli_query
     arg: 1
     kind: sql
+    result: rows
   - id: php.mysqli-real-query
     function: mysqli_real_query
     arg: 1
     kind: sql
+    result: rows
   - id: php.mysqli-multi-query
     function: mysqli_multi_query
     arg: 1
     kind: sql
+    result: rows
   - id: php.mysqli-prepare
     function: mysqli_prepare
     arg: 1
     kind: sql
+    result: rows
 
   # mysql, removed in PHP 7 but still found in legacy code.
   - id: php.mysql-query
     function: mysql_query
     arg: 0
     kind: sql
+    result: rows
   - id: php.mysql-unbuffered-query
     function: mysql_unbuffered_query
     arg: 0
     kind: sql
+    result: rows
   - id: php.mysql-db-query
     function: mysql_db_query
     arg: 1
     kind: sql
+    result: rows
 
   # PostgreSQL, SQLite 2, SQL Server and ODBC.
   - id: php.pg-query
     function: pg_query
     arg: 1
     kind: sql
+    result: rows
   - id: php.pg-send-query
     function: pg_send_query
     arg: 1
     kind: sql
+    result: rows
   - id: php.pg-prepare
     function: pg_prepare
     arg: 2
     kind: sql
+    result: rows
   - id: php.sqlite-query
     function: sqlite_query
     arg: 1
     kind: sql
+    result: rows
   - id: php.mssql-query
     function: mssql_query
     arg: 0
     kind: sql
+    result: rows
   - id: php.odbc-exec
     function: odbc_exec
     arg: 1
     kind: sql
+    result: rows
   - id: php.odbc-prepare
     function: odbc_prepare
     arg: 1
     kind: sql
+    result: rows
 
   # PDO: the query text is the sink; bound parameters are not.
   - id: php.pdo.query
@@ -73,16 +90,19 @@ sinks:
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.pdo.exec
     method: { class: PDO, name: exec }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.pdo.prepare
     method: { class: PDO, name: prepare }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
 
   # mysqli, object style.
   - id: php.mysqli.query
@@ -90,21 +110,25 @@ sinks:
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.mysqli.prepare
     method: { class: mysqli, name: prepare }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.mysqli.multi-query
     method: { class: mysqli, name: multi_query }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.mysqli.real-query
     method: { class: mysqli, name: real_query }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
 
   # SQLite3.
   - id: php.sqlite3.query
@@ -112,21 +136,25 @@ sinks:
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.sqlite3.exec
     method: { class: SQLite3, name: exec }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.sqlite3.query-single
     method: { class: SQLite3, name: querySingle }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
   - id: php.sqlite3.prepare
     method: { class: SQLite3, name: prepare }
     unknown-receiver: match
     arg: 0
     kind: sql
+    result: rows
 
 sanitizers:
   # Escaping for a quoted SQL string literal. The value is safe between

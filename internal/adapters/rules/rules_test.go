@@ -138,10 +138,10 @@ func TestDefaultPack(t *testing.T) {
 	}{
 		{"mysqli_query", findSink(t, m, "php.mysqli-query"), taint.Sink{
 			ID: "php.mysqli-query", Matcher: taint.Matcher{Kind: taint.MatchFunction, Name: "mysqli_query"},
-			Arg: taint.Position{Kind: taint.PosArg, Index: 1}, Kind: sql}},
+			Arg: taint.Position{Kind: taint.PosArg, Index: 1}, Kind: sql, Rows: true}},
 		{"PDO::prepare", findSink(t, m, "php.pdo.prepare"), taint.Sink{
 			ID: "php.pdo.prepare", Matcher: taint.Matcher{Kind: taint.MatchMethod, Class: "pdo", Name: "prepare", UnknownReceiver: true},
-			Arg: taint.Position{Kind: taint.PosArg, Index: 0}, Kind: sql}},
+			Arg: taint.Position{Kind: taint.PosArg, Index: 0}, Kind: sql, Rows: true}},
 		{"echo", findSink(t, m, "php.echo"), taint.Sink{
 			ID: "php.echo", Matcher: taint.Matcher{Kind: taint.MatchConstruct, Name: "echo"},
 			Arg: taint.Position{Kind: taint.PosAllArgs}, Kind: html}},

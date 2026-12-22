@@ -140,6 +140,10 @@ type Sink struct {
 	// function return its text instead of printing it, as the second one of
 	// print_r. It is counted from 1; 0 means there is none.
 	Unless int
+
+	// Rows is set when the function answers with data of its own, the rows
+	// of a query, and not with the text it was given.
+	Rows bool
 }
 
 // Flow says how taint moves through a call: from one position to another,

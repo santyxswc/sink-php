@@ -93,34 +93,42 @@ sinks:
     method: { class: Illuminate\Support\Facades\DB, name: select }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.select-one
     method: { class: Illuminate\Support\Facades\DB, name: selectOne }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.scalar
     method: { class: Illuminate\Support\Facades\DB, name: scalar }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.insert
     method: { class: Illuminate\Support\Facades\DB, name: insert }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.update
     method: { class: Illuminate\Support\Facades\DB, name: update }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.delete
     method: { class: Illuminate\Support\Facades\DB, name: delete }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.statement
     method: { class: Illuminate\Support\Facades\DB, name: statement }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db.unprepared
     method: { class: Illuminate\Support\Facades\DB, name: unprepared }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.raw
     method: { class: DB, name: raw }
     arg: 0
@@ -129,34 +137,42 @@ sinks:
     method: { class: DB, name: select }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.select-one
     method: { class: DB, name: selectOne }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.scalar
     method: { class: DB, name: scalar }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.insert
     method: { class: DB, name: insert }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.update
     method: { class: DB, name: update }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.delete
     method: { class: DB, name: delete }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.statement
     method: { class: DB, name: statement }
     arg: 0
     kind: sql
+    result: rows
   - id: laravel.db-alias.unprepared
     method: { class: DB, name: unprepared }
     arg: 0
     kind: sql
+    result: rows
 
   # Query builder methods whose first argument is SQL text. The names are
   # distinctive, so they match whatever the receiver is: a builder is almost

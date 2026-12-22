@@ -181,6 +181,7 @@ sinks:
 | `param` | no | A parameter name, for named arguments. |
 | `unknown-receiver` | no | With `method`. |
 | `unless-true` | no | The index of an argument that, given as a literal `true`, makes the function return its text instead of printing it. The call is then not a sink. `print_r` has it at 1. |
+| `result` | no | `rows` says that the function answers with data of its own and not with the text it was given, as a query does. Without it, a call that no other entry describes returns whatever its arguments hold. |
 
 ## Sanitizers and propagators
 

@@ -1111,6 +1111,8 @@ A function has at most 16 such summaries; later calls use the general one. They 
 
 The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. When the object is not known, the result still has a class if every method of the program with that name declares the same one, except for the methods that the database classes of PHP have too. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
 
+**Lists of allowed characters.** `preg_replace('/[^a-z0-9]+/i', '', $x)` takes out what is not in a list, so the code (`internal/taint/charset.go`) works out which characters may be left, with the ones of the replacement. If they are only letters, digits, `_`, `-` and `.`, the result is clean. Without `<`, `>`, quotes, backticks and `=` it is clean for HTML. Without quotes and backslashes it is escaped for SQL: safe between quotes, and still reported outside them, because `1 OR 1` needs none. The expression must be one negated class with nothing else, and the replacement a text without `$` or `\`.
+
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 
 **Loops that rewrite an array.** The code is `internal/taint/loop.go`. After this loop, `$ids` holds numbers:

@@ -9,6 +9,7 @@ package taint
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/santyxswc/sink-php/internal/ir"
@@ -279,7 +280,7 @@ func (a *analysis) variant(t *unit, in *ir.Instr) *unit {
 		}
 		consts[p.Name] = c
 		handed = handed || t.passed[p.Name]
-		key.WriteString(string(rune('0'+int(c.Kind))) + c.Text + "\x00")
+		key.WriteString(strconv.Itoa(int(c.Kind)) + c.Text + "\x00")
 	}
 	if len(consts) == 0 {
 		return t

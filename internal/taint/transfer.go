@@ -516,8 +516,8 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 			return c.flat()
 		}
 		f := join(a.own(p, name, c.whole), c.field(name))
-		if any := a.eng.prog.magic(name); any != "" {
-			f = join(f, c.field(any))
+		if hidden := a.eng.prog.magic(name); hidden != "" {
+			f = join(f, c.field(hidden))
 		}
 		return f
 	}

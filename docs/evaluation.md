@@ -535,7 +535,7 @@ false positives:
 
 | Cause in the fourth sample | Findings |
 |----------------------------|----------|
-| One key of a global array or one property taints the others | 17 |
+| One key of a global array or one property taints the others. 10 of the 17 fixed afterwards | 17 |
 | A constant, a default or the type of an argument picks a branch of a helper. 11 of the 12 fixed afterwards | 12 |
 | A validator of the program gets an array and the name of a key, and ends the request. Fixed afterwards | 8 |
 | A method is found by its name alone, in a class that has nothing to do with it. Fixed afterwards | 5 |

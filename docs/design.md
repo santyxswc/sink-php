@@ -1130,6 +1130,8 @@ The class of a receiver is known when it is `$this`, a variable that only ever h
 
 **Patterns in constants.** A constant of the program that holds a regular expression, declared with `define()` or `const`, is written where it is used. Other constants are not: many are settings, and `define('DB', 'mysql')` must not turn the code for other databases into code that never runs. A constant with two values is not used either.
 
+**Arrays out of arrays.** `array_merge($page, ['id' => $id])` keeps the fields of its arguments apart, and so do `array_replace()`, `array_filter()`, `array_unique()`, `array_slice()`, `array_reverse()` and the functions for the difference and the intersection (`keepers` in `internal/taint/array.go`). Where PHP numbers the elements again, a key that is a number becomes one that is not known. When the array is a parameter of the function that calls them, its fields are not known there, and the result has the taint of all of it.
+
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 
 **Loops that rewrite an array.** The code is `internal/taint/loop.go`. After this loop, `$ids` holds numbers:

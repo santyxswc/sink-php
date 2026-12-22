@@ -816,3 +816,30 @@ func TestPreparedStatementsFillTheTable(t *testing.T) {
 		})
 	}
 }
+
+func TestPropertiesAreToldApart(t *testing.T) {
+	class := func(body string) string { return "class Page {\n" + body + "\n}\n" }
+	set := "function set($v) { $this->title = $v; }\n"
+	run(t, []testCase{
+		{"the property that was set", class(set+"function show() { echo $this->title; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();", []string{at(4, xss)}},
+		{"another property", class(set+"function show() { echo $this->file; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();", nil},
+		{"another property, from outside", class(set) + "$p = new Page;\n$p->set($_GET['t']);\necho $p->file;", nil},
+		{"the property, from outside", class(set) + "$p = new Page;\n$p->set($_GET['t']);\necho $p->title;", []string{at(8, xss)}},
+		{"returned by a getter", class(set+"function get() { return $this->title; }") + "$p = new Page;\n$p->set($_GET['t']);\necho $p->get();", []string{at(8, xss)}},
+		{"a getter of another property", class(set+"function get() { return $this->file; }") + "$p = new Page;\n$p->set($_GET['t']);\necho $p->get();", nil},
+		{"the constructor", class("function __construct($a, $b) { $this->a = $a; $this->b = $b; }\nfunction show() { echo $this->b; }") + "$p = new Page(1, $_GET['b']);\n$p->show();\n$q = new Page($_GET['a'], 1);\n$q->show();", []string{at(4, xss)}},
+		{"moved from one property to another", class(set+"function build() { $this->html = '<b>' . $this->title; }\nfunction show() { echo $this->html; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->build();\n$p->show();", []string{at(5, xss)}},
+		{"not moved yet", class(set+"function show() { echo $this->html; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();", nil},
+		{"a method that calls another", class(set+"function run($v) { $this->set($v); $this->show(); }\nfunction show() { echo $this->title; }") + "$p = new Page;\n$p->run($_GET['t']);", []string{at(5, xss)}},
+		{"a method that calls another, other property", class(set+"function run($v) { $this->set($v); $this->show(); }\nfunction show() { echo $this->file; }") + "$p = new Page;\n$p->run($_GET['t']);", nil},
+		{"a property chosen at run time", class("function set($k, $v) { $this->$k = $v; }\nfunction show() { echo $this->title; }") + "$p = new Page;\n$p->set('title', $_GET['t']);\n$p->show();", []string{at(4, xss)}},
+		{"every property read", class(set+"function show() { foreach ($this as $v) { echo $v; } }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();", []string{at(4, xss)}},
+		{"an element of an array in a property", class("function set($k, $v) { $this->vars[$k] = $v; }\nfunction show() { echo $this->vars['t']; }\nfunction load() { include $this->files['t']; }") + "$p = new Page;\n$p->set('t', $_GET['t']);\n$p->show();\n$p->load();", []string{at(4, xss)}},
+		{"a magic getter", class("function set($v) { $this->data = $v; }\nfunction __get($k) { return $this->data; }\nfunction show() { echo $this->title; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();\necho $p->name;", []string{at(5, xss), at(10, xss)}},
+		{"array access", class("function set($v) { $this->data = $v; }\nfunction offsetGet($k) { return $this->data; }") + "$p = new Page;\n$p->set($_GET['t']);\necho $p['name'];", []string{at(8, xss)}},
+		{"a magic getter in a subclass", class("function set($v) { $this->data = $v; }") + "class Sub extends Page { function __get($k) { return $this->data; } }\n$p = new Sub;\n$p->set($_GET['t']);\necho $p->name;", []string{at(8, xss)}},
+		{"calls in a chain", class("function set($v) { $this->title = $v; return $this; }\nfunction show() { echo $this->title; }") + "(new Page)->set($_GET['t'])->show();", []string{at(4, xss)}},
+		{"parent::", class(set) + "class Sub extends Page {\nfunction go($v) { parent::set($v); echo $this->title; }\n}\n(new Sub)->go($_GET['t']);", []string{at(7, xss)}},
+		{"an object in a property", class(set+"function show() { echo $this->title; }") + "class Site {\nprivate Page $page;\nfunction go() { $this->page->set($_GET['t']); $this->page->show(); }\n}\n(new Site)->go();", []string{at(4, xss)}},
+	})
+}

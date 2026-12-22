@@ -83,7 +83,7 @@ func newAnalysis(eng *Engine, u *unit) *analysis {
 		written:   map[string]bool{},
 		sum: &summary{
 			paramToReturn: make([]Kinds, len(u.fn.Params)),
-			paramToThis:   make([]Kinds, len(u.fn.Params)),
+			object:        newObjectFlow(len(u.fn.Params)),
 			paramSinks:    make([][]sinkReach, len(u.fn.Params)),
 		},
 	}
@@ -132,7 +132,9 @@ func (a *analysis) run() {
 		}
 		return list
 	}
-	a.sum.thisSinks = sortSinks(a.sum.thisSinks)
+	for prop, sinks := range a.sum.object.sinks {
+		a.sum.object.sinks[prop] = sortSinks(sinks)
+	}
 	for i := range a.sum.paramSinks {
 		a.sum.paramSinks[i] = sortSinks(a.sum.paramSinks[i])
 	}
@@ -509,7 +511,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		return c.flat()
 	}
 	if name, ok := fieldName(p.Path[0]); ok {
-		return join(c.whole, c.field(name))
+		return join(a.own(p, name, c.whole), c.field(name))
 	}
 	return c.flat()
 }
@@ -907,27 +909,20 @@ func (a *analysis) terminator(e *env, t *ir.Terminator) {
 	if t.Kind == ir.TermReturn && t.Value != nil {
 		a.returns(a.read(e, t.Value, t.Span))
 	}
-	if !a.hasThis() {
-		return
-	}
-	for _, it := range a.read(e, ir.Var("this"), t.Span) {
-		switch {
-		case it.label == labelSource:
-			a.sum.thisSource = join(a.sum.thisSource, fact{it})
-		case it.label >= labelParam && it.label-labelParam < len(a.sum.paramToThis):
-			a.sum.paramToThis[it.label-labelParam] |= it.kinds
-		}
+	if a.hasThis() {
+		a.leaveObject(e)
 	}
 }
 
 // returns records a returned or yielded value in the summary.
 func (a *analysis) returns(f fact) {
 	for _, it := range f {
+		prop, own := a.eng.propertyOf(it.label)
 		switch {
+		case own:
+			a.sum.object.toReturn[prop] |= it.kinds
 		case it.label == labelSource:
 			a.sum.returnSource = join(a.sum.returnSource, fact{it})
-		case it.label == labelThis:
-			a.sum.thisToReturn |= it.kinds
 		case it.label-labelParam < len(a.sum.paramToReturn):
 			a.sum.paramToReturn[it.label-labelParam] |= it.kinds
 		}
@@ -1109,7 +1104,10 @@ func (a *analysis) hit(span ir.Span, f fact, kind Kinds, desc string) {
 // real taint, an entry in the summary when it stands for an input of the
 // function.
 func (a *analysis) reach(it item, r sinkReach) {
+	prop, own := a.eng.propertyOf(it.label)
 	switch {
+	case own:
+		a.sum.object.sinks[prop] = addSink(a.sum.object.sinks[prop], r)
 	case it.label == labelSource:
 		// Data that was escaped and never put outside quotes is not a
 		// finding. For an input of the function it is still recorded:
@@ -1127,8 +1125,6 @@ func (a *analysis) reach(it item, r sinkReach) {
 		// and $_POST are two.
 		root, _, _ := strings.Cut(from, "[")
 		a.found = append(a.found, finding{rule: rule, loc: r.loc, msg: msg, from: root, trace: unlooped(r.steps)})
-	case it.label == labelThis:
-		a.sum.thisSinks = addSink(a.sum.thisSinks, r)
 	case it.label-labelParam < len(a.sum.paramSinks):
 		i := it.label - labelParam
 		a.sum.paramSinks[i] = addSink(a.sum.paramSinks[i], r)
@@ -1290,9 +1286,12 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 	}
 
 	var result fact
+	var built cell // the object, for "new"
 	var reached Kinds
 	for _, t := range targets {
-		result = join(result, a.apply(e, in, t, args, recv, recvValue, desc, &reached))
+		out, object := a.apply(e, in, t, args, recv, recvValue, class, desc, &reached)
+		result = join(result, out)
+		built, _ = joinCells(built, object)
 	}
 
 	// The model applies when the program does not declare the callee, and
@@ -1311,12 +1310,36 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 			return
 		}
 	}
+	if c.Kind == ir.CallNew {
+		built.whole = join(built.whole, result)
+		a.setObject(e, in, built)
+		return
+	}
 	a.setDst(e, in, result)
 }
 
+// setObject stores the object a "new" makes, with its properties apart when
+// the destination is a variable.
+func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
+	if in.Dst == nil {
+		return
+	}
+	if len(in.Dst.Path) > 0 || a.source(*in.Dst) != nil || in.Dst.Root == ir.RootVar && a.eng.stores[in.Dst.Name] {
+		a.setDst(e, in, c.flat())
+		return
+	}
+	a.unguard(e, *in.Dst)
+	if named(*in.Dst) {
+		text := "assigned to `" + in.Dst.String() + "`"
+		c = c.mapFacts(func(f fact) fact { return f.step(a.path, in.Span, text) })
+	}
+	e.set(a.key(*in.Dst), c)
+}
+
 // apply uses the summary of one function of the program for a call to it,
-// and returns the taint of the value of the call.
-func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, desc string, reached *Kinds) fact {
+// and returns the taint of the value of the call. For a constructor it
+// returns the object instead.
+func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, class, desc string, reached *Kinds) (out fact, object cell) {
 	if t.dependents == nil {
 		t.dependents = map[*unit]struct{}{}
 	}
@@ -1329,11 +1352,35 @@ func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, 
 	returned := "returned by `" + desc + "`"
 	stored := "stored in the object by `" + desc + "`"
 
-	out := s.returnSource.step(a.path, in.Span, returned)
-	toThis := s.thisSource.step(a.path, in.Span, stored)
+	out = s.returnSource.step(a.path, in.Span, returned)
+
+	// What the call leaves in the object, by property.
+	left := map[string]fact{}
+	leave := func(prop string, f fact) {
+		if len(f) > 0 {
+			if a.eng.prog.opaque(class) {
+				prop = wholeObject
+			}
+			left[prop] = join(left[prop], f.step(a.path, in.Span, stored))
+		}
+	}
+	for _, prop := range sortedKeys(s.object.source) {
+		leave(prop, s.object.source[prop])
+	}
 	if len(recv) > 0 {
-		out = join(out, keep(recv, s.thisToReturn).step(a.path, in.Span, returned))
-		a.through(in.Span, recv, s.thisSinks, desc, reached)
+		for _, prop := range sortedKeys(s.object.toReturn) {
+			f := a.propertyFact(e, recvValue, recv, prop)
+			out = join(out, keep(f, s.object.toReturn[prop]).step(a.path, in.Span, returned))
+		}
+		for _, prop := range sortedKeys(s.object.sinks) {
+			a.through(in.Span, a.propertyFact(e, recvValue, recv, prop), s.object.sinks[prop], desc, reached)
+		}
+		for _, from := range sortedKeys(s.object.between) {
+			f := a.propertyFact(e, recvValue, recv, from)
+			for _, to := range sortedKeys(s.object.between[from]) {
+				leave(to, keep(f, s.object.between[from][to]))
+			}
+		}
 	}
 	for j, f := range args {
 		if len(f) == 0 {
@@ -1341,19 +1388,31 @@ func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, 
 		}
 		for _, p := range bind(t.fn, c, j) {
 			out = join(out, keep(f, param(s.paramToReturn, p)).step(a.path, in.Span, returned))
-			toThis = join(toThis, keep(f, param(s.paramToThis, p)).step(a.path, in.Span, stored))
+			if p < len(s.object.fromParam) {
+				for _, prop := range sortedKeys(s.object.fromParam[p]) {
+					leave(prop, keep(f, s.object.fromParam[p][prop]))
+				}
+			}
 			if p < len(s.paramSinks) {
 				a.through(in.Span, f, s.paramSinks[p], desc, reached)
 			}
 		}
 	}
-	if c.Kind == ir.CallNew {
-		return toThis // the value of "new" is the object the constructor filled
+	if c.Kind == ir.CallNew { // the object the constructor filled
+		object.whole = left[wholeObject]
+		for _, prop := range sortedKeys(left) {
+			if prop != wholeObject {
+				object = object.withField(prop, left[prop], true)
+			}
+		}
+		return nil, object
 	}
 	if recvValue != nil {
-		a.weakWrite(e, recvValue, toThis)
+		for _, prop := range sortedKeys(left) {
+			a.writeProperty(e, recvValue, prop, left[prop])
+		}
 	}
-	return out
+	return out, cell{}
 }
 
 // model uses the entries of the model for a call the program does not

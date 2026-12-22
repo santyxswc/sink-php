@@ -370,11 +370,11 @@ func (a *analysis) resultClass(c *ir.Call) string {
 	}
 	class := ""
 	for i, t := range targets {
-		if result := normName(t.fn.Result); result == "" || i > 0 && result != class {
+		result := normName(t.fn.Result)
+		if result == "" || i > 0 && result != class {
 			return ""
-		} else {
-			class = result
 		}
+		class = result
 	}
 	return class
 }

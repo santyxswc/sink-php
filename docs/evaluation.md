@@ -550,6 +550,7 @@ The causes found, and what was done:
 | `$$name` is read as any variable. 3 in the third sample | Fixed after v0.7.0 when the name, a list it is taken from or its start is in the code. 2 of the 3 |
 | What is stored in a table is not told apart by column in every query. 3 in the third sample | Fixed after v0.7.0: the taint of a row remembers its column |
 | A loop that removes the elements that fail a check was not a guard | Fixed after v0.7.0 |
+| The fields of a row were mixed when the row went through a list | Fixed after v0.7.0 |
 | Output with a type that is not HTML | Fixed after v0.7.0 when `header()` is called in the same file or in a function it calls |
 | A second query that runs only after a certain error of the first is reported as well. 3 in the third sample | Open |
 | An escape function of the program, built on `PDO::quote()`. 2 in the third sample | Open |

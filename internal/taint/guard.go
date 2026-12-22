@@ -356,7 +356,7 @@ func (a *analysis) Refine(block *ir.Block, succ int, out state) state {
 // are usually kept in exactly those places.
 func (a *analysis) trusts(e *env, r *refinement) bool {
 	for _, v := range r.trusted {
-		if len(a.readRaw(e, v, r.span).sourced(a.all)) > 0 {
+		if len(a.readRaw(e, v, r.span, false).sourced(a.all)) > 0 {
 			return false
 		}
 	}

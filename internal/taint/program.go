@@ -95,6 +95,7 @@ type program struct {
 	byFile  map[*ir.File][]*unit // parallel to file.Functions; nil for functions without a body
 	funcs   map[string][]*unit
 	classes map[string][]*classInfo
+	short   map[string]string  // the only class with a name once its namespace is left out; empty when there are more
 	methods map[string][]*unit // every method with a name, whatever its class
 
 	paths       map[string]*ir.File // files by slash-separated path
@@ -170,8 +171,14 @@ func newProgram(files []*ir.File, workers int) *program {
 		}
 	}
 	sort.Strings(p.sortedPaths)
+	p.short = map[string]string{}
 	for class := range p.classes {
 		p.ancestors[class] = p.inherited(class)
+		name := class[strings.LastIndex(class, `\`)+1:]
+		if _, seen := p.short[name]; seen {
+			class = ""
+		}
+		p.short[name] = class
 	}
 	for _, class := range sortedKeys(p.ancestors) {
 		for _, from := range p.ancestors[class] {

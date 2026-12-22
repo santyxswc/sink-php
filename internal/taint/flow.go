@@ -516,16 +516,20 @@ func (a *analysis) mayHold(v ir.Value) bool {
 	return ok && p.Root == ir.RootVar && len(a.eng.sourceVars[p.Name]) > 0
 }
 
+// partsOf returns a value with its fields apart when it is a variable, and as
+// the taint given for all of it when it is not.
+func (a *analysis) partsOf(e *env, v ir.Value, flat fact) cell {
+	p, ok := v.(ir.Place)
+	if !ok || len(p.Path) > 0 || a.source(p) != nil || p.Root == ir.RootVar && a.eng.stores[p.Name] || a.objectSource(p) != 0 {
+		return cell{whole: flat}
+	}
+	return a.cellOf(e, p).mapFacts(func(f fact) fact { return a.guarded(e, p, f) })
+}
+
 // whole returns the values given for an input, with their fields apart where
 // they are known.
 func (a *analysis) whole(e *env, c *site, from slot, given [][]int) []cell {
-	parts := func(v ir.Value, flat fact) cell {
-		p, ok := v.(ir.Place)
-		if !ok || len(p.Path) > 0 || a.source(p) != nil || p.Root == ir.RootVar && a.eng.stores[p.Name] || a.objectSource(p) != 0 {
-			return cell{whole: flat}
-		}
-		return a.cellOf(e, p).mapFacts(func(f fact) fact { return a.guarded(e, p, f) })
-	}
+	parts := func(v ir.Value, flat fact) cell { return a.partsOf(e, v, flat) }
 	if from.value == theObject {
 		if c.on == nil {
 			return nil

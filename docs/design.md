@@ -1108,7 +1108,7 @@ A function has at most 16 such summaries; later calls use the general one. They 
 | `C::m()`, `new C`, receiver of known class | The method of the class or, failing that, the nearest inherited one. |
 | `$f()`, where `$f` is a variable that is only ever assigned one closure of the function, or the temporary that creates it | That closure. |
 | receiver whose class is an interface, an abstract class without the method, or a class that the program does not declare | The methods with that name of the classes of the program that inherit from it, if there are at most 3. The callee is guessed. |
-| `$x->m()`, class unknown | Every method of the program called `m`, if there are at most 3 and the name does not start with `__`. The callee is guessed, so the model is applied as well. |
+| `$x->m()`, class unknown | Every method of the program called `m`, if there are at most 3 and the name does not start with `__`. Static methods and those that take fewer arguments are left out. The callee is guessed, so the model is applied as well. |
 
 The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. When the object is not known, the result still has a class if every method of the program with that name declares the same one, except for the methods that the database classes of PHP have too. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
 
@@ -1129,6 +1129,8 @@ The class of a receiver is known when it is `$this`, a variable that only ever h
 **Checks by name.** The summary of a function says which elements of its parameters every return has seen checked. With the function analyzed for each name it is given, `check('id', $_GET, '/^\d+$/')` makes `$_GET['id']` clean and no other. A function is analyzed for up to 256 names. After that, the calls are told apart by the rest of their constants only.
 
 **Patterns in constants.** A constant of the program that holds a regular expression, declared with `define()` or `const`, is written where it is used. Other constants are not: many are settings, and `define('DB', 'mysql')` must not turn the code for other databases into code that never runs. A constant with two values is not used either.
+
+**Arrays out of arrays.** `array_merge($page, ['id' => $id])` keeps the fields of its arguments apart, and so do `array_replace()`, `array_filter()`, `array_unique()`, `array_slice()`, `array_reverse()` and the functions for the difference and the intersection (`keepers` in `internal/taint/array.go`). Where PHP numbers the elements again, a key that is a number becomes one that is not known. When the array is a parameter of the function that calls them, its fields are not known there, and the result has the taint of all of it.
 
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 
@@ -1181,6 +1183,8 @@ The callback may be a name (`'trim'`, `'Text::clean'`), an array (`[$this, 'clea
 It is kept like a [guard](#validation-guards), so it must hold on every path that reaches the `echo`. The summary of a function says whether it always leaves such a type, and whether it may set another one, in which case what it prints is reported as usual. The type is forgotten after a `header()` whose text is not known, after `header_remove()` and after an `include`. One output is reported in spite of its type: a value followed by a parenthesis, as in `echo $callback . '(' . $json . ')'`. Another page loads that response as a script, and the value chooses what runs. A type set by the script that includes a file is not seen inside that file.
 
 **Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`). `(array) $x` keeps the elements and the keys of an array apart.
+
+A property without a declared type has the class of what it is given: after `$this->smtp = new SMTP()`, a call on `$this->smtp` runs a method of `SMTP`. All the writes in the class, in its family and on objects of unknown class must agree; `null` and `false` do not count (`internal/taint/receiver.go`). A type such as `PDOStatement|false` names one class.
 
 A guess is weak for the methods that the database classes of PHP have too, such as `fetch()`: `$rows->fetch()` is more likely a read of a result than the one method `fetch()` of the program. For those names (`driverMethods` in `internal/taint/object.go`) the taint of the object as a whole, which is where the rows of a query are, does not reach the sinks of the guessed method. A property that was stored by name still does. For the same reason such a guess does not move the taint of the rows into the properties of the object.
 

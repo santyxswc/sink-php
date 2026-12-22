@@ -149,7 +149,7 @@ func TestValidatorsOfTheProgram(t *testing.T) {
 // TestResultsAndCasts covers the class of what a method returns when the
 // object is not known, and conversions to array.
 func TestResultsAndCasts(t *testing.T) {
-	const forms = "class F { function check($v) { return $v; } }\nclass G { public $q; function check() { return $this->q; } }\n"
+	const forms = "class F { function check($v) { return $v; } }\nclass G { public $q; function check($v = '') { return $this->q; } }\n"
 	const use = "function go() {\n  global $s;\n  $s->q = $_GET['q'];\n  $f = $s->form();\n  echo $f->check('ok');\n}"
 	run(t, []testCase{
 		{"every method with the name returns the class", forms + "class S { public $f; public $q; function form(): F { return $this->f; } }\n" + use, nil},

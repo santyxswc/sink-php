@@ -111,6 +111,9 @@ func (eng *Engine) links(u *unit) []link {
 					continue
 				}
 				if a.guesses(in.Call) {
+					if found = possible(found, in); len(found) == 0 {
+						continue
+					}
 					if u.guesses == nil {
 						u.guesses = map[*ir.Instr]bool{}
 					}

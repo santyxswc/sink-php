@@ -1569,7 +1569,7 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		return
 	}
 
-	if len(targets) == 0 && a.arrays(e, in, k, desc) {
+	if len(targets) == 0 && (a.arrays(e, in, k, desc) || a.keeps(e, in, k, desc)) {
 		return
 	}
 	var out effect

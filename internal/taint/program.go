@@ -113,6 +113,8 @@ type program struct {
 	opaques   map[string]bool     // the opaque classes (see object.go)
 	fixed     map[string]bool     // properties that an opaque class declares
 
+	given map[string]map[string]string // the class of what properties are given (see receiver.go)
+
 	patterns map[string]string // the constants that hold a regular expression, by name (see pattern.go)
 
 	refs      references      // the arguments that calls may change
@@ -195,6 +197,7 @@ func newProgram(files []*ir.File, workers int) *program {
 		}
 	}
 	p.findOpaque()
+	p.findPropertyClasses()
 	p.prepare(workers)
 	return p
 }
@@ -292,12 +295,18 @@ func (p *program) propertyClass(class, name string) string {
 					continue
 				}
 				declared := normName(prop.Class)
+				if declared == "" && prop.Type == "" {
+					continue // no type at all
+				}
 				if declared == "" || out != "" && out != declared {
 					return ""
 				}
 				out = declared
 			}
 		}
+	}
+	if out == "" {
+		return p.givenClass(class, name)
 	}
 	return out
 }

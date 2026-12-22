@@ -9,6 +9,7 @@ package taint
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/santyxswc/sink-php/internal/ir"
 )
@@ -239,10 +240,21 @@ type fieldFact struct {
 // fields are folded into the taint of the whole value.
 const maxFields = 16
 
+// nested joins the name of a field and that of a property of the object the
+// field holds: $this->db->name is the field "->db" + nested + "->name".
+const nested = "\x00"
+
+// outer returns the field a nested one is in, and whether it is nested.
+func outer(name string) (string, bool) {
+	base, _, ok := strings.Cut(name, nested)
+	return base, ok
+}
+
 // cell is the taint of one variable: of the value as a whole, and of the
 // fields that were written one by one, such as $a['id'] or $o->name. The
-// analysis is field sensitive one level deep; deeper paths fold into their
-// first field. Cells are immutable.
+// analysis is field sensitive one level deep, and two for the properties of
+// an object that a field holds; deeper paths fold into the last field told
+// apart. Cells are immutable.
 type cell struct {
 	whole  fact
 	fields []fieldFact // sorted by name
@@ -263,12 +275,37 @@ func (c cell) flat() fact {
 // field returns the taint written to one field, not counting the taint of
 // the whole value.
 func (c cell) field(name string) fact {
+	var out fact
+	base, isNested := outer(name)
 	for _, ff := range c.fields {
-		if ff.name == name {
-			return ff.f
+		if within(ff.name, name) || isNested && ff.name == base {
+			out = join(out, ff.f)
 		}
 	}
-	return nil
+	return out
+}
+
+// within reports whether a field is another one, or is nested in it.
+func within(name, field string) bool {
+	return name == field || strings.HasPrefix(name, field) && strings.HasPrefix(name[len(field):], nested)
+}
+
+// folded returns the fields with the nested ones joined into the field they
+// are in, sorted by name.
+func folded(fields []fieldFact) []fieldFact {
+	var out []fieldFact
+	at := map[string]int{}
+	for _, ff := range fields {
+		base, _ := outer(ff.name)
+		if i, ok := at[base]; ok {
+			out[i].f = join(out[i].f, ff.f)
+			continue
+		}
+		at[base] = len(out)
+		out = append(out, fieldFact{base, ff.f})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out
 }
 
 // withField returns the cell after a write to one field. A weak write adds
@@ -278,7 +315,9 @@ func (c cell) withField(name string, f fact, weak bool) cell {
 	found := false
 	for _, ff := range c.fields {
 		if ff.name != name {
-			out.fields = append(out.fields, ff)
+			if weak || !within(ff.name, name) {
+				out.fields = append(out.fields, ff)
+			}
 			continue
 		}
 		found = true
@@ -291,8 +330,13 @@ func (c cell) withField(name string, f fact, weak bool) cell {
 	}
 	if !found && len(f) > 0 {
 		if len(out.fields) >= maxFields {
-			out.whole = join(out.whole, f)
-			return out
+			if base, ok := outer(name); ok {
+				return cell{whole: out.whole, fields: folded(out.fields)}.withField(base, f, true)
+			}
+			if out.fields = folded(out.fields); len(out.fields) >= maxFields {
+				out.whole = join(out.whole, f)
+				return out
+			}
 		}
 		out.fields = append(out.fields, fieldFact{name, f})
 		sort.Slice(out.fields, func(i, j int) bool { return out.fields[i].name < out.fields[j].name })
@@ -337,6 +381,12 @@ func joinCells(a, b cell) (cell, bool) {
 			if covers(whole, bf.f) {
 				continue
 			}
+			if base, ok := outer(bf.name); ok {
+				i := sort.Search(len(a.fields), func(i int) bool { return a.fields[i].name >= base })
+				if i < len(a.fields) && a.fields[i].name == base && covers(join(whole, a.fields[i].f), bf.f) {
+					continue
+				}
+			}
 			own()
 			fields = append(fields, bf)
 			added, grew = true, true
@@ -349,6 +399,9 @@ func joinCells(a, b cell) (cell, bool) {
 		}
 	}
 	if added {
+		if len(fields) > maxFields {
+			fields = folded(fields)
+		}
 		if len(fields) > maxFields {
 			out := cell{whole: whole, fields: fields}
 			return cell{whole: out.flat()}, true

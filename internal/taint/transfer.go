@@ -493,10 +493,8 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		// Another request may have filled the store.
 		a.eng.storeReaders[a.u] = struct{}{}
-		name, known := "", false
-		if len(p.Path) > 0 {
-			name, known = fieldName(p.Path[0])
-		}
+		name, _ := fieldPath(p.Path)
+		known := name != ""
 		what := "`" + shown(p) + "`"
 		before := a.eng.stored[p.Name].read(name, known)
 		c.whole = join(c.whole, before.step(a.path, span, "read back from "+what+", where an earlier request kept it"))
@@ -510,7 +508,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 	if len(p.Path) == 0 {
 		return c.flat()
 	}
-	if name, ok := fieldName(p.Path[0]); ok {
+	if name, _ := fieldPath(p.Path); name != "" {
 		return join(a.own(p, name, c.whole), c.field(name))
 	}
 	return c.flat()
@@ -577,10 +575,10 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 		return
 	}
 	c := e.m[key]
-	name, ok := fieldName(dst.Path[0])
+	name, exact := fieldPath(dst.Path)
 	switch {
-	case ok:
-		c = c.withField(name, f, len(dst.Path) > 1)
+	case name != "":
+		c = c.withField(name, f, !exact)
 	case len(f) == 0:
 		return
 	default:
@@ -601,10 +599,7 @@ func (a *analysis) keep(dst ir.Place, f fact) {
 	if len(f) == 0 {
 		return
 	}
-	name := ""
-	if len(dst.Path) > 0 {
-		name, _ = fieldName(dst.Path[0])
-	}
+	name, _ := fieldPath(dst.Path)
 	if a.kept == nil {
 		a.kept = map[string]*kept{}
 	}
@@ -625,11 +620,9 @@ func (a *analysis) weakWrite(e *env, v ir.Value, f fact) {
 	a.keep(dst, f)
 	key := a.key(dst)
 	c := e.m[key]
-	if len(dst.Path) > 0 {
-		if name, ok := fieldName(dst.Path[0]); ok {
-			e.set(key, c.withField(name, f, true))
-			return
-		}
+	if name, _ := fieldPath(dst.Path); name != "" {
+		e.set(key, c.withField(name, f, true))
+		return
 	}
 	c.whole = join(c.whole, f)
 	e.set(key, c)
@@ -787,6 +780,9 @@ func (a *analysis) assign(e *env, in *ir.Instr) {
 		return
 	}
 	src, ok := in.Args[0].(ir.Place)
+	if ok && a.moveObject(e, *in.Dst, src, in.Span) {
+		return
+	}
 	if !ok || len(src.Path) > 0 || len(in.Dst.Path) > 0 || a.source(src) != nil || a.source(*in.Dst) != nil {
 		a.setDst(e, in, a.read(e, in.Args[0], in.Span))
 		return
@@ -1325,7 +1321,9 @@ func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
 		return
 	}
 	if len(in.Dst.Path) > 0 || a.source(*in.Dst) != nil || in.Dst.Root == ir.RootVar && a.eng.stores[in.Dst.Name] {
-		a.setDst(e, in, c.flat())
+		if !a.putObject(e, *in.Dst, c, in.Span) {
+			a.setDst(e, in, c.flat())
+		}
 		return
 	}
 	a.unguard(e, *in.Dst)
@@ -1369,14 +1367,14 @@ func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, 
 	}
 	if len(recv) > 0 {
 		for _, prop := range sortedKeys(s.object.toReturn) {
-			f := a.propertyFact(e, recvValue, recv, prop)
+			f := a.propertyFact(e, recvValue, recv, prop, in.Span)
 			out = join(out, keep(f, s.object.toReturn[prop]).step(a.path, in.Span, returned))
 		}
 		for _, prop := range sortedKeys(s.object.sinks) {
-			a.through(in.Span, a.propertyFact(e, recvValue, recv, prop), s.object.sinks[prop], desc, reached)
+			a.through(in.Span, a.propertyFact(e, recvValue, recv, prop, in.Span), s.object.sinks[prop], desc, reached)
 		}
 		for _, from := range sortedKeys(s.object.between) {
-			f := a.propertyFact(e, recvValue, recv, from)
+			f := a.propertyFact(e, recvValue, recv, from, in.Span)
 			for _, to := range sortedKeys(s.object.between[from]) {
 				leave(to, keep(f, s.object.between[from][to]))
 			}
@@ -1565,7 +1563,7 @@ func (a *analysis) variablesOf(e *env, v ir.Value, flat fact) state {
 		return st
 	}
 	c := a.cellOf(e, p)
-	for _, ff := range c.fields {
+	for _, ff := range folded(c.fields) {
 		if name, isKey := strings.CutPrefix(ff.name, "["); isKey {
 			st["$"+name] = cell{whole: ff.f}
 		}

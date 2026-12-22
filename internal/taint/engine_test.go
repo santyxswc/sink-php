@@ -843,3 +843,33 @@ func TestPropertiesAreToldApart(t *testing.T) {
 		{"an object in a property", class(set+"function show() { echo $this->title; }") + "class Site {\nprivate Page $page;\nfunction go() { $this->page->set($_GET['t']); $this->page->show(); }\n}\n(new Site)->go();", []string{at(4, xss)}},
 	})
 }
+
+func TestObjectsInsideOthers(t *testing.T) {
+	page := "class Page {\nfunction set($v) { $this->title = $v; }\nfunction show() { echo $this->title; }\nfunction load() { echo $this->file; }\n}\n"
+	site := func(body string) string {
+		return page + "class Site {\nfunction go() { " + body + " }\nfunction show() { $this->page->show(); }\nfunction load() { $this->page->load(); }\n}\n"
+	}
+	run(t, []testCase{
+		{"the same property of an object in a property", site("$this->page->set($_GET['t']);") + "$s = new Site;\n$s->go();\n$s->show();", []string{at(4, xss)}},
+		{"another property of it", site("$this->page->set($_GET['t']);") + "$s = new Site;\n$s->go();\n$s->load();", nil},
+		{"stored after it was filled", site("$p = new Page; $p->set($_GET['t']); $this->page = $p;") + "$s = new Site;\n$s->go();\n$s->show();\n$s->load();", []string{at(4, xss)}},
+		{"taken out and used", site("$this->page->set($_GET['t']); $p = $this->page; $p->show(); $p->load();") + "(new Site)->go();", []string{at(4, xss)}},
+		{"replaced", site("$this->page->set($_GET['t']); $this->page = null; $this->page->show();") + "(new Site)->go();", []string{}},
+		{"the object as a whole", site("$this->page->set($_GET['t']); echo $this->page;") + "(new Site)->go();", []string{at(8, xss)}},
+		{"in an array", page + "$a['p'] = new Page;\n$a['p']->set($_GET['t']);\n$a['p']->load();\n$a['p']->show();", []string{at(4, xss)}},
+	})
+	class := "<?php\nclass Page {\nfunction set($v) { $this->title = $v; }\n}\n$p = new Page;\n$p->set($_GET['t']);\n$_SESSION['page'] = $p;\n"
+	program(t, []string{"b.php:3 " + xss, "b.php:6 " + xss}, class,
+		"<?php\n$p = $_SESSION['page'];\necho $p->title;\necho $p->file;\necho $_SESSION['page']->file;\necho $_SESSION['page']->title;\n")
+}
+
+func TestCellsFoldNestedFieldsFirst(t *testing.T) {
+	// More properties than a cell tells apart, in one object of another:
+	// the object folds into one field, and the clean one stays clean.
+	src := "class Page {\nfunction fill($v) {\n"
+	for i := range 20 {
+		src += fmt.Sprintf("$this->p%d = $v;\n", i)
+	}
+	src += "}\n}\n$a['clean'] = 1;\n$a['page'] = new Page;\n$a['page']->fill($_GET['t']);\necho $a['clean'];\necho $a['page']->p19;"
+	run(t, []testCase{{"twenty properties", src, []string{at(30, xss)}}})
+}

@@ -516,7 +516,7 @@ application gets, the findings of v0.5.0 on two of them were sampled at random
 | Project | Findings, v0.5.0 | Sampled | TP | FP | Findings, after v0.5.0 |
 |---------|------------------|---------|----|----|------------------------|
 | TorrentPier 2.8.8 | 1459 | 30 | 0 | 30 | 436 |
-| Admidio 5.0.8 | 721 | 30 | 0 | 30 | 558 |
+| Admidio 5.0.8 | 721 | 30 | 0 | 30 | 308 |
 
 **On these projects nearly everything v0.5.0 reports is noise.** With none
 right in 30, the precision is below about 10% in each (95% confidence). It is
@@ -528,7 +528,7 @@ The causes in the sample. A finding can have more than one:
 
 | Cause | Findings in the sample | State |
 |-------|------------------------|-------|
-| The object is one value in the summary of a method: what is stored in one property comes out of another | 54 | Fixed after v0.5.0 for objects in variables. Objects kept in the session or in another object are still one value |
+| The object is one value in the summary of a method: what is stored in one property comes out of another | 54 | Fixed after v0.5.0, also for objects kept in the session or in another object |
 | A function of the program that cleans its input also has a branch that does not, chosen by a constant argument or a default | 3 to 5 | Open: summaries do not look at the value of arguments |
 | Cleaning through `array_map()` with the name of a function | 5 | Open |
 | A method found by its name alone, in a class that has nothing to do with the object | 3 | Open |

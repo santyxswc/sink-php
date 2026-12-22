@@ -143,7 +143,7 @@ func newProgram(files []*ir.File) *program {
 			if len(fn.Blocks) == 0 {
 				continue
 			}
-			u := &unit{id: len(p.units), file: file, index: i, fn: withLoops(fn), source: fn, sum: &summary{}}
+			u := &unit{id: len(p.units), file: file, index: i, fn: withLoops(splitReturns(fn)), source: fn, sum: &summary{}}
 			units[i] = u
 			p.units = append(p.units, u)
 			if fn.Kind == ir.FuncNamed {

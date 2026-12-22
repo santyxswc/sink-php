@@ -2,7 +2,7 @@
 
 **English** | [Español](writeup.es.md)
 
-By Santiago Caicedo, December 2026. Written for sink-php 0.6.0; the comparison table was measured with 0.5.0 and is the same with 0.6.0.
+By Santiago Caicedo, December 2026. Written for sink-php 0.7.0; the comparison table was measured with 0.5.0 and is the same with 0.6.0.
 
 Here is a sign-up form and a list of members:
 
@@ -87,7 +87,7 @@ Read this with care:
 - DVWA is the application `sink-php` was improved against, version after version. Its first run found 16 of the 25 intended weaknesses; this one finds 22. The other two tools ran with their defaults and had no such chance.
 - Three of the locations were found by Psalm first. The model for them was written after seeing that.
 - DVWA is old-style PHP without a framework or an autoloader, which hurts Psalm more than a modern project would.
-- On large real projects the result is much worse. In a random sample of 60 findings of version 0.5.0 on TorrentPier and Admidio, read by hand, none was real. Most came from one simplification: a method saw the object it runs on as a single value, so what one property stored came out of another. Fixing that and three smaller causes took TorrentPier from 1,459 findings to 135 and Admidio from 721 to 234 in version 0.6.0. A second sample, taken midway, had 3 real flaws in 60. That is progress and still mostly noise; [the open causes](evaluation.md#large-real-projects) are listed.
+- On large real projects the result is much worse. In a random sample of 60 findings of version 0.5.0 on TorrentPier and Admidio, read by hand, none was real. Most came from one simplification: a method saw the object it runs on as a single value, so what one property stored came out of another. Fixing that and three smaller causes took TorrentPier from 1,459 findings to 135 and Admidio from 721 to 234 in version 0.6.0. A second sample, taken midway, had 3 real flaws in 60. After that, following each field across calls and using declared types took the projects to 76 and 113 findings; a third sample, taken on the way, had 11 real in 60. That is progress and still mostly noise; [the open causes](evaluation.md#large-real-projects) are listed.
 
 The Laravel framework is the check in the other direction: 3,217 files of code with no intended flaw, and 0 findings.
 
@@ -105,7 +105,7 @@ A clean scan means that no flow of the seven kinds it knows was found. It does n
 ## Try it
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.6.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.7.0
 $ sink-php scan path/to/project
 ```
 

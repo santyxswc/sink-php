@@ -89,6 +89,9 @@ func (a *analysis) findGuards() {
 			if in.Dst != nil && sourceElement(a, *in.Dst) {
 				note(*in.Dst)
 			}
+			for _, r := range a.accepted(in) {
+				note(r.place)
+			}
 		}
 		if blk.Term.Kind != ir.TermBranch || len(blk.Term.Succs) != 2 || blk.Term.Succs[0] == blk.Term.Succs[1] {
 			continue
@@ -97,20 +100,7 @@ func (a *analysis) findGuards() {
 		if !ok || !cond.IsTemp() {
 			continue
 		}
-		holds := true
-		def := definition(blk, cond.ID, len(blk.Instrs))
-		for n := 0; def >= 0 && n < maxNegations; n++ {
-			in := &blk.Instrs[def]
-			inner, isTemp := ir.Place{}, false
-			if in.Op == ir.OpUnary && in.Name == "!" && len(in.Args) == 1 {
-				inner, isTemp = in.Args[0].(ir.Place)
-			}
-			if !isTemp || !inner.IsTemp() {
-				break
-			}
-			holds = !holds
-			def = definition(blk, inner.ID, def)
-		}
+		def, holds := behind(blk, cond.ID)
 		if def < 0 {
 			continue
 		}
@@ -233,10 +223,29 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 
 	case ir.OpCall:
 		c := in.Call
-		if c.Kind != ir.CallFunction && c.Kind != ir.CallStatic || c.Partial {
+		if c.Partial {
 			return nil
 		}
 		var out []refinement
+		if targets := a.certain(in); len(targets) > 0 && c.Kind != ir.CallNew {
+			for j, v := range in.Args {
+				p, ok := checked(blk, def, v)
+				if !ok {
+					continue
+				}
+				w := answersFor(targets, c, j)
+				if kinds := a.all &^ w.yes; kinds != 0 {
+					out = append(out, refinement{onTrue: holds, place: p, kinds: kinds, span: in.Span})
+				}
+				if kinds := a.all &^ w.no; kinds != 0 {
+					out = append(out, refinement{onTrue: !holds, place: p, kinds: kinds, span: in.Span})
+				}
+			}
+			return out
+		}
+		if c.Kind != ir.CallFunction && c.Kind != ir.CallStatic {
+			return nil
+		}
 		k, _ := a.callee(c)
 		for _, g := range a.eng.guards[k] {
 			if g.Arg >= len(in.Args) || !g.When.holds(in.Args) ||
@@ -334,32 +343,39 @@ func (a *analysis) Refine(block *ir.Block, succ int, out state) state {
 		if r.onTrue != (succ == 0) {
 			continue
 		}
-		// in_array($x, $list) says nothing when the request picks the
-		// list too. A list that is a parameter or a property is taken as
-		// trusted: what it holds is the caller's business, and allow-lists
-		// are usually kept in exactly those places.
-		trusted := true
-		for _, v := range r.trusted {
-			if len(a.readRaw(e, v, r.span).sourced(a.all)) > 0 {
-				trusted = false
-			}
+		if a.trusts(e, &r) {
+			a.learn(e, &r)
 		}
-		if !trusted {
-			continue
-		}
-		if len(r.place.Path) == 0 && a.source(r.place) == nil {
-			// A whole variable: the taint itself goes, so that nothing
-			// is left to come back when the guard is lost at a join.
-			key := a.key(r.place)
-			if c, ok := e.m[key]; ok {
-				e.set(key, c.mapFacts(func(f fact) fact { return f.without(r.kinds) }))
-			}
-			continue
-		}
-		key := guardPrefix + r.place.String()
-		e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
 	}
 	return e.m
+}
+
+// trusts reports whether a check counts. in_array($x, $list) says nothing when
+// the request picks the list too. A list that is a parameter or a property is
+// taken as trusted: what it holds is the caller's business, and allow-lists
+// are usually kept in exactly those places.
+func (a *analysis) trusts(e *env, r *refinement) bool {
+	for _, v := range r.trusted {
+		if len(a.readRaw(e, v, r.span).sourced(a.all)) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// learn records that a place passed a check.
+func (a *analysis) learn(e *env, r *refinement) {
+	if len(r.place.Path) == 0 && a.source(r.place) == nil {
+		// A whole variable: the taint itself goes, so that nothing is
+		// left to come back when the guard is lost at a join.
+		key := a.key(r.place)
+		if c, ok := e.m[key]; ok {
+			e.set(key, c.mapFacts(func(f fact) fact { return f.without(r.kinds) }))
+		}
+		return
+	}
+	key := guardPrefix + r.place.String()
+	e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
 }
 
 // Stops reports whether control never leaves a block the normal way.

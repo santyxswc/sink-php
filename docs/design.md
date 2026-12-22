@@ -664,6 +664,8 @@ The `echo` on line 4 is clean. The one on line 6 is reported, because the paths 
 | `$x == c`, `$x === c`, and the other order | On the edge where they are equal, `$x` is the constant. It is clean for every kind. |
 | `$x != c`, `$x !== c`, `$x <> c` | The same, on the false edge. |
 
+A call to a function of the program is a check too, when the summary of that function says so ([Validators of the program](#validators-of-the-program)).
+
 The checked operand must be a variable, a property, a static property or an element with a key written in the code: `$id`, `$row['id']`, `$o->age`, `$_GET['id']`. A temporary, a computed key (`$a[$k]`) or a call result is not checkable.
 
 The operand may also be a case-folded copy. `strtolower($ext) == 'jpg'` is a check on `$ext`, and so is `in_array(strtolower($ext), [...])`. The functions are `strtolower`, `strtoupper`, `mb_strtolower`, `mb_strtoupper`, `lcfirst` and `ucfirst`, and the copy must be made in the same block as the check, with no write to the argument in between.
@@ -763,7 +765,7 @@ gd.php:7:1: Untrusted data from `$_GET["lang"]` reaches `echo` [php/reflected-xs
 
 A clean value stored in an element of a source replaces what the request sent: it sets a guard for all kinds on that element. Storing a tainted value there clears the guard. The guard on `$_GET['page']` holds on line 3 because every path to it stored the constant. The one on `$_GET['lang']` is lost at the join.
 
-**What forgets a guard.** A write to the whole variable, or through a key that is only known at run time, forgets every guard about the variable. A write to one element named in the code forgets only the guards about that element, and about the elements and properties inside it: after `$row['name'] = 'x'` the guard on `$row['id']` stays, after `$row = $_GET` it is gone. Writes are assignments, `foreach` targets and every other instruction that stores a result in the variable, and the weak writes of a call that may have changed an object. Guards do not cross a function, a closure or an include: they are not part of a summary, of what a closure captures, or of what an included file starts from.
+**What forgets a guard.** A write to the whole variable, or through a key that is only known at run time, forgets every guard about the variable. A write to one element named in the code forgets only the guards about that element, and about the elements and properties inside it: after `$row['name'] = 'x'` the guard on `$row['id']` stays, after `$row = $_GET` it is gone. Writes are assignments, `foreach` targets and every other instruction that stores a result in the variable, and the weak writes of a call that may have changed an object. Guards on elements do not cross a function, a closure or an include: they are not part of what a closure captures, or of what an included file starts from.
 
 **`trusted` arguments.** `in_array($x, $list)` says nothing if the request chose `$list`. A guard may name `trusted` arguments, and the check counts only when each of them carries no taint on that edge. The check is made with the raw taint of the argument, with the guards of that argument left out. Only taint that comes from a source makes the list untrusted. A list held in a parameter or in a property (`$this->sortable`) is trusted: what it holds is the caller's business, and allow-lists are usually kept there. A local array literal and a class constant are trusted too.
 
@@ -816,11 +818,11 @@ pm.php:8:5: Untrusted data from `$_GET["w"]` reaches `echo` [php/reflected-xss]
 **Limits of guards.**
 
 * **A check kept in a variable is not seen.** `$ok = is_numeric($a); if ($ok)` branches on `$ok`, not on a call.
-* **A check inside a function of the program is not seen.** `function isId($v) { return is_numeric($v); }` does not make `isId($x)` a guard. Only the functions of the model count.
+* **A validator of the program must check the parameter itself.** One that checks a changed copy, a parameter it assigns again, an element of the parameter, or that is a method guessed from its name, teaches nothing to the caller.
 * **A check on a transformed copy checks the copy**, unless the transformation is a case fold. `(int) $k === 5` says nothing about `$k`, and neither does `trim($k) == 'x'`.
 * **A value copied or derived before the check keeps its taint.** After `$copy = $b; if (strtolower($b) == 'jpg')`, `$copy` is still tainted.
 * **`$` matches before a final line break.** `/^[a-z]+$/` accepts `"abc\n"`. The check accepts this. Use the `D` flag or `\z` where a trailing newline matters.
-* **Only paths that end are cut.** A branch that ends in `return`, `throw`, `exit`, `die`, `break` or `continue` leaves the rest of the code with the check passed. So does a call to a function that never returns: the model lists `abort` and `dd` for Laravel. A function with that name that the program declares is an ordinary call. Another such function, for instance `wp_die()`, is an ordinary call too, so the code after `if (!is_numeric($c)) { wp_die(); }` is reached by the failing path.
+* **Only paths that end are cut.** A branch that ends in `return`, `throw`, `exit`, `die`, `break` or `continue` leaves the rest of the code with the check passed. So does a call to a function that never returns: the model lists `abort` and `dd` for Laravel. A function with that name that the program declares is an ordinary call. Functions of the program that never return are found ([Calls and summaries](#calls-and-summaries)). One that is neither declared nor in the model, for instance `wp_die()` when only a plugin is scanned, is an ordinary call, so the code after `if (!is_numeric($c)) { wp_die(); }` is reached by the failing path.
 * **`match (true)` is not understood.** Its arms are compared with `===` against `true`, which pins nothing.
 * **More than 4 `!` in a row** (`!!!!!is_numeric($b) ?: ...`) are not followed.
 * **A copy of a whole array loses the guards of its elements.** After `ctype_digit($row['id'])`, `$copy = $row` makes `$copy['id']` tainted again.
@@ -883,6 +885,37 @@ gk.php:12:5: Untrusted data from `$_GET` reaches `echo` [php/reflected-xss]
       1. gk.php:11  user input enters through `$_GET`
       2. gk.php:12  reaches `echo`
 ```
+
+### Validators of the program
+
+The code is `internal/taint/check.go`. Programs write their checks as functions, in two shapes:
+
+```php
+<?php
+function is_word($v) { return is_string($v) && preg_match('/^[a-z]+$/D', $v) === 1; }
+function need_id($v) { if (!ctype_digit($v)) { throw new Exception('bad id'); } }
+
+$w = $_GET['w'];
+if (is_word($w)) {
+    echo $w;
+}
+$id = $_GET['id'];
+need_id($id);
+echo $id;
+```
+
+```text
+0 findings in 1 file
+```
+
+At each `return`, the analysis records for every parameter which kinds its value may still carry when the function answers something true, and which when it answers something false (`answer`). The two are joined over all the returns:
+
+* `return true` and `return false` add to one side only. A plain `return` answers false.
+* `return is_numeric($v)`, also negated, compared or converted to `bool`, adds to each side what the check leaves there.
+* `return a && b` is lowered to one block that several paths reach. `splitReturns` gives each path its own `return`, so the answer stays next to the check it comes from.
+* Any other value adds to both sides.
+
+The caller uses it twice. In a condition, the edge where the call answered true removes the kinds that no true answer leaves, and the other edge likewise. After any call, the kinds that neither side leaves are gone, because a function that throws for a bad value returned only for a good one. When several functions may run, all of them must agree. A `catch` around the call receives the value unchecked.
 
 ### Quoting context
 
@@ -1037,7 +1070,7 @@ A function has at most 16 such summaries; later calls use the general one. They 
 | receiver whose class is an interface, an abstract class without the method, or a class that the program does not declare | The methods with that name of the classes of the program that inherit from it, if there are at most 3. The callee is guessed. |
 | `$x->m()`, class unknown | Every method of the program called `m`, if there are at most 3 and the name does not start with `__`. The callee is guessed, so the model is applied as well. |
 
-The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
+The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. When the object is not known, the result still has a class if every method of the program with that name declares the same one, except for the methods that the database classes of PHP have too. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
 
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 
@@ -1051,7 +1084,7 @@ foreach ($ids as $k => $id) {
 
 A write under a computed key only adds to an array, so the loop is recognized by its shape: every path through the body writes or unsets the current element, nothing else changes the array or the key, and there is no `break`. The elements written are then gathered in a new array that replaces the old one where the loop ends. `foreach ($ids as &$id)` is handled the same way.
 
-**Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`).
+**Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`). `(array) $x` keeps the elements and the keys of an array apart.
 
 A guess is weak for the methods that the database classes of PHP have too, such as `fetch()`: `$rows->fetch()` is more likely a read of a result than the one method `fetch()` of the program. For those names (`driverMethods` in `internal/taint/object.go`) the taint of the object as a whole, which is where the rows of a query are, does not reach the sinks of the guessed method. A property that was stored by name still does.
 

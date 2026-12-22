@@ -192,7 +192,7 @@ The decisions that shape the analysis:
 
 ## Results
 
-Every finding on DVWA was reviewed by hand. Precision, recall and the cause of each miss are published in [docs/evaluation.md](docs/evaluation.md). For performance, the Laravel framework sources (3,217 files, about 590,000 lines) are scanned in about 1.4 seconds using about 790 MB on an 8-core desktop, with 0 findings.
+Every finding on DVWA was reviewed by hand. Precision, recall and the cause of each miss are published in [docs/evaluation.md](docs/evaluation.md). For performance, the Laravel framework sources (3,217 files, about 590,000 lines) are scanned in about 1.6 seconds using about 810 MB on an 8-core desktop, with 0 findings.
 
 Psalm 7.44.0 and Semgrep Community Edition 1.190.0 were run on the same DVWA commit and scored against one list of 65 vulnerable locations, read by hand. Precision and recall: sink-php 84.9% and 95.4%, Psalm 53.2% and 38.5%, Semgrep CE 71.4% and 30.8%. Neither Psalm nor Semgrep CE reports a listed location that sink-php misses; the three that sink-php misses are DOM XSS, which no tool here reports. One scan of DVWA takes 0.08 s with sink-php, 2.1 s with Semgrep CE and 8.6 s with Psalm (median of three runs). DVWA is also the target sink-php was improved against, version after version, so its recall there is an upper bound; the other two tools ran with their defaults. The benchmark runs with one command, `bench/run.sh`; the tables and the reading are in [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 
@@ -205,11 +205,11 @@ sink-php is not sound and does not claim to be. No findings does not mean the co
 - Second-order flows are followed through `$_SESSION` and through database tables whose `INSERT`, `UPDATE` and `SELECT` are written in the code. Prepared statements are followed inside one function. Query builders, ORMs and files are not followed.
 - No DOM XSS or JavaScript analysis.
 - HTML context is not tracked. SQL quoting context is read only where a string is built with `.`, `.=` or interpolation: `sprintf`, `str_replace` and `strtr` are not read, so a value escaped for a quoted string and placed by them is treated as safe. Only single and double quotes count, and SQL comments are not parsed.
-- Validation through helper variables or user-defined validators is not understood.
+- Validation kept in a helper variable is not understood. Functions of the program that validate are, when they check the parameter itself.
 - Dynamic features are approximated: `$$x`, `eval`, reflection, dynamic calls, and includes without a constant directory.
-- References and aliasing (`&$x`) are not tracked.
+- References and aliasing (`&$x`) are not tracked, except for parameters passed by reference and `foreach` by reference.
 - Laravel is the only framework modeled.
-- Precision on large applications is low. In random samples of findings on two real projects, read by hand, none of 60 was real in v0.5.0 and 3 of 60 were midway to v0.6.0. v0.6.0 reports 91% fewer findings than v0.5.0 on one and 68% fewer on the other; what is left is still mostly noise, [with its causes](docs/evaluation.md#large-real-projects).
+- Precision on large applications is low. In random samples of findings on two real projects, each checked in the code, none of 60 was real in v0.5.0, 3 of 60 midway to v0.6.0 and 11 of 60 (18%) after it. The findings went from 1,459 to 76 on one project and from 721 to 113 on the other; what is left is still mostly noise, [with its causes](docs/evaluation.md#large-real-projects).
 
 See [docs/design.md](docs/design.md) and [docs/evaluation.md](docs/evaluation.md) for the full list.
 

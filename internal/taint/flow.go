@@ -65,12 +65,16 @@ type summary struct {
 	moves  []move
 	gifts  []gift
 	drains []drain
+
+	// answers says, for each parameter, what a return tells about it. It is
+	// nil when the function was never seen to return.
+	answers []answer
 }
 
 // equal reports whether two summaries tell callers the same thing. Traces
 // are not compared: they explain a flow, they do not change it.
 func (s *summary) equal(o *summary) bool {
-	return slices.Equal(s.moves, o.moves) &&
+	return slices.Equal(s.moves, o.moves) && slices.Equal(s.answers, o.answers) &&
 		slices.EqualFunc(s.gifts, o.gifts, func(a, b gift) bool { return a.to == b.to && sameTaint(a.f, b.f) }) &&
 		slices.EqualFunc(s.drains, o.drains, func(a, b drain) bool { return a.from == b.from && sameSinks(a.sinks, b.sinks) })
 }
@@ -426,7 +430,7 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		if c.foreign && d.from.value == theObject {
 			f = a.writtenTo(e, c.on, d.from.field)
 		}
-		a.through(c.in.Span, f, d.sinks, c.desc, &out.reached)
+		a.through(c.in.Span, f, a.elsewhere(c.in, d.sinks), c.desc, &out.reached)
 	}
 
 	if c.in.Call.Kind == ir.CallNew { // the object the constructor filled
@@ -455,6 +459,21 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 			out.changed[j], _ = joinCells(out.changed[j], outputs[i+1])
 		}
 	}
+}
+
+// elsewhere leaves out of the sinks of a guessed callee the call itself. A
+// wrapper that calls the method of the same name of a database is guessed to
+// call itself; the rules report that call, without a turn through the wrapper.
+func (a *analysis) elsewhere(in *ir.Instr, sinks []sinkReach) []sinkReach {
+	if !a.u.guesses[in] {
+		return sinks
+	}
+	here := a.loc(in.Span)
+	at := func(r sinkReach) bool { return r.loc == here }
+	if !slices.ContainsFunc(sinks, at) {
+		return sinks
+	}
+	return slices.DeleteFunc(slices.Clone(sinks), at)
 }
 
 // spread reports whether argument j of a call is unpacked with "...".

@@ -401,7 +401,7 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 	fn := settled(t.source, r.consts)
 	v := t
 	if r.handed || !slices.Equal(fn.Blocks, t.source.Blocks) {
-		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: withLoops(fn), source: fn, sum: &summary{}, base: t, consts: r.consts}
+		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: withLoops(splitReturns(fn)), source: fn, sum: &summary{}, base: t, consts: r.consts}
 		eng.prog.units = append(eng.prog.units, v)
 	}
 	if t.variants == nil {

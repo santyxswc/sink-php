@@ -2,7 +2,7 @@
 
 [English](writeup.md) | **Español**
 
-Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.6.0; la tabla comparativa se midió con la 0.5.0 y es la misma con la 0.6.0.
+Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.7.0; la tabla comparativa se midió con la 0.5.0 y es la misma con la 0.6.0.
 
 Este es un formulario de registro y una lista de miembros:
 
@@ -87,7 +87,7 @@ Hay que leerlas con cuidado:
 - DVWA es la aplicación contra la que `sink-php` se fue mejorando, versión tras versión. La primera ejecución encontró 16 de las 25 debilidades intencionales; esta encuentra 22. Las otras dos herramientas corrieron con su configuración por defecto y no tuvieron esa oportunidad.
 - Tres de las ubicaciones las encontró Psalm primero. El modelo que las cubre se escribió después de verlo.
 - DVWA es PHP de estilo antiguo, sin framework ni autoloader, y eso perjudica a Psalm más que un proyecto moderno.
-- En proyectos reales grandes el resultado es mucho peor. En una muestra al azar de 60 hallazgos de la versión 0.5.0 en TorrentPier y Admidio, leída a mano, ninguno era real. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Corregir eso y otras tres causas menores llevó a TorrentPier de 1459 hallazgos a 135 y a Admidio de 721 a 234 en la versión 0.6.0. Una segunda muestra, tomada a mitad de camino, tuvo 3 fallas reales en 60. Es un avance y sigue siendo sobre todo ruido; [las causas abiertas](evaluation.md#large-real-projects) están listadas.
+- En proyectos reales grandes el resultado es mucho peor. En una muestra al azar de 60 hallazgos de la versión 0.5.0 en TorrentPier y Admidio, leída a mano, ninguno era real. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Corregir eso y otras tres causas menores llevó a TorrentPier de 1459 hallazgos a 135 y a Admidio de 721 a 234 en la versión 0.6.0. Una segunda muestra, tomada a mitad de camino, tuvo 3 fallas reales en 60. Después, seguir cada campo a través de las llamadas y usar los tipos declarados dejó los proyectos en 76 y 113 hallazgos; una tercera muestra, tomada en el camino, tuvo 11 reales en 60. Es un avance y sigue siendo sobre todo ruido; [las causas abiertas](evaluation.md#large-real-projects) están listadas.
 
 El framework Laravel es la comprobación en sentido contrario: 3217 archivos de código sin fallas intencionales, y 0 hallazgos.
 
@@ -105,7 +105,7 @@ Un escaneo limpio significa que no se encontró ningún flujo de los siete tipos
 ## Pruébalo
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.6.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.7.0
 $ sink-php scan ruta/al/proyecto
 ```
 

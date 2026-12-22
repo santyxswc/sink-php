@@ -1673,7 +1673,8 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 		case PosReceiver:
 			from = recv
 		}
-		from = from.without(fl.Removes | a.filtered(in)).escape(fl.Quoted)
+		gone, quoted := a.replaced(in, k, fl.From)
+		from = from.without(fl.Removes | a.filtered(in) | gone).escape(fl.Quoted | quoted)
 		if !keepsColumns(k, in) {
 			from = from.loosen()
 		}

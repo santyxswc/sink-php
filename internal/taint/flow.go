@@ -420,7 +420,13 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		if !fresh || m.from != last {
 			last, held, fresh = m.from, read(m.from), true
 		}
-		arrive(m.to, keep(held, m.kinds))
+		f := held
+		if c.foreign && m.from.value == theObject && m.to.value != theResult {
+			// Rows taint a result as a whole. They come out of it, but
+			// a method that was only guessed does not move them around.
+			f = a.writtenTo(e, c.on, m.from.field)
+		}
+		arrive(m.to, keep(f, m.kinds))
 	}
 	for _, to := range order {
 		put(to, arrived[to])

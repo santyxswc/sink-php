@@ -450,7 +450,7 @@ func (k *kept) read(name string, known bool) fact {
 	}
 	if known {
 		out := k.whole
-		if base, ok := outer(name); ok {
+		for base, ok := outer(name); ok; base, ok = outer(base) {
 			out = join(out, k.fields[base])
 		}
 		for _, n := range sortedKeys(k.fields) {

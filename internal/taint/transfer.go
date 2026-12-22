@@ -729,19 +729,20 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 	name, exact := fieldPath(dst.Path)
 	switch {
 	case name != "":
-		for _, acc := range dst.Path[min(2, len(dst.Path)):] {
+		steps := depth(name)
+		for _, acc := range dst.Path[steps:] {
 			f = join(f, a.read(e, acc.Key, span)) // the keys of the parts not told apart
 		}
 		c = c.withField(name, f, !exact)
 		prefix := ""
-		for _, acc := range dst.Path[:min(2, len(dst.Path))] {
+		for _, acc := range dst.Path[:steps] {
 			part, _ := fieldName(acc)
 			if part == anyElement {
 				if k := a.read(e, acc.Key, span); len(k) > 0 {
 					c = c.withField(prefix+anyKey, k, true)
 				}
 			}
-			prefix = part + nested
+			prefix += part + nested
 		}
 	case len(f) == 0:
 		return
@@ -755,11 +756,14 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 // request, up to where the source fixes it.
 func storedName(path []ir.Accessor) string {
 	name, _ := fieldPath(path)
-	if name == anyElement || name == anyKey || strings.HasPrefix(name, anyElement+nested) {
-		return ""
-	}
-	if _, last := split(name); last == anyElement || last == anyKey {
-		name, _ = outer(name)
+	for i, part := range strings.Split(name, nested) {
+		if part != anyElement && part != anyKey {
+			continue
+		}
+		if i == 0 {
+			return ""
+		}
+		return strings.Join(strings.Split(name, nested)[:i], nested)
 	}
 	return name
 }
@@ -1672,7 +1676,7 @@ func (a *analysis) variablesOf(e *env, v ir.Value, flat fact) state {
 		return st
 	}
 	c := a.cellOf(e, p)
-	for _, ff := range folded(c.fields) {
+	for _, ff := range folded(c.fields, 1) {
 		if name, isKey := strings.CutPrefix(ff.name, "["); isKey && ff.name != anyElement && ff.name != anyKey {
 			st["$"+name] = cell{whole: ff.f}
 		}

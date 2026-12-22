@@ -192,7 +192,7 @@ Las decisiones que dan forma al análisis:
 
 ## Resultados
 
-Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en unos 1,6 segundos con unos 810 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
+Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en unos 3 segundos con unos 950 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
 
 Psalm 7.44.0 y Semgrep Community Edition 1.190.0 se ejecutaron sobre el mismo commit de DVWA y se puntuaron contra una misma lista de 65 ubicaciones vulnerables, leídas a mano. Precisión y cobertura (recall): sink-php 84,9% y 95,4%, Psalm 53,2% y 38,5%, Semgrep CE 71,4% y 30,8%. Ni Psalm ni Semgrep CE reportan una ubicación de la lista que sink-php no encuentre; las tres que sink-php no encuentra son XSS de DOM, que ninguna de las herramientas reporta. Un escaneo de DVWA tarda 0,08 s con sink-php, 2,1 s con Semgrep CE y 8,6 s con Psalm (mediana de tres ejecuciones). DVWA es además el objetivo contra el que sink-php se fue mejorando, versión tras versión, así que su recall ahí es una cota superior; las otras dos herramientas corrieron con su configuración por defecto. El benchmark se ejecuta con un solo comando, `bench/run.sh`; las tablas y su lectura están en [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 
@@ -209,7 +209,7 @@ sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa qu
 - Las funciones dinámicas se aproximan: `$$x`, `eval`, reflexión, llamadas dinámicas e includes sin directorio constante.
 - No se siguen referencias ni alias (`&$x`), salvo los parámetros por referencia y el `foreach` por referencia.
 - Laravel es el único framework modelado.
-- La precisión en aplicaciones grandes es baja. En muestras al azar de hallazgos en dos proyectos reales, comprobados uno a uno en el código, ninguno de 60 era real en la v0.5.0, 3 de 60 a mitad de camino hacia la v0.6.0 y 11 de 60 (18 %) después de ella. Esos dos proyectos sirvieron además para mejorar la herramienta. En otros cuatro que no se usaron para eso, ninguno de 120 era real: 60 en FreshRSS y Piwigo, y 60 en Cacti y osTicket. Los hallazgos pasaron de 1459 a 76 en un proyecto y de 721 a 113 en el otro; lo que queda sigue siendo sobre todo ruido, [con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
+- La precisión en aplicaciones grandes es baja. En muestras al azar de hallazgos en dos proyectos reales, comprobados uno a uno en el código, ninguno de 60 era real en la v0.5.0, 3 de 60 a mitad de camino hacia la v0.6.0 y 11 de 60 (18 %) después de ella. Esos dos proyectos sirvieron además para mejorar la herramienta. En otros cuatro que no se usaron para eso, ninguno de 120 era real: 60 en FreshRSS y Piwigo, y 60 en Cacti y osTicket. Los hallazgos pasaron de 1459 a 35 en un proyecto y de 721 a 56 en el otro; lo que queda sigue siendo sobre todo ruido, [con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
 
 Consulta [docs/design.md](docs/design.md) y [docs/evaluation.md](docs/evaluation.md) para la lista completa.
 

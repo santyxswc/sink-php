@@ -10,6 +10,7 @@ package taint
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,7 @@ type analysis struct {
 	kept     map[string]*kept       // request data stored in variables that outlive the request
 	texts    map[string][]*ir.Instr // what gives each variable a text, for the queries (see store.go)
 	textAt   map[*ir.Instr]textPos  // where each instruction stands
+	made     map[string][]*ir.Instr // the calls that give each variable its value
 	prepared map[string][]*ir.Instr // the calls that prepare the statement each variable holds
 	bound    map[string][]*binding  // what is bound by reference to the statement of each variable
 	throwers map[string][]*ir.Instr // the queries whose failure each catch variable holds
@@ -556,6 +558,8 @@ func fieldName(acc ir.Accessor) (string, bool) {
 			return anyKey, false
 		}
 		return anyElement, false
+	case ir.AccAppend:
+		return anyElement, false
 	}
 	return "", false
 }
@@ -624,6 +628,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		}}}
 	}
 	c := a.cellOf(e, p)
+	var back fact // read back from a store, already under the name asked for
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		// Another request may have filled the store.
 		a.readsStore = true
@@ -632,9 +637,9 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		what := "`" + shown(p) + "`"
 		before := a.eng.stored[p.Name].read(name, known)
 		if known {
-			before = join(before, a.eng.stored[p.Name].read(a.eng.prog.magic(name), true))
+			before = join(before, a.eng.stored[p.Name].inside(a.eng.prog.magic(name)))
 		}
-		c = c.taint(before.step(a.path, span, "read back from "+what+", where an earlier request kept it"))
+		back = before.step(a.path, span, "read back from "+what+", where an earlier request kept it")
 	}
 	if kinds := a.objectSource(p); kinds != 0 {
 		what := "`" + shown(p) + "`"
@@ -643,7 +648,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		}}})
 	}
 	if len(p.Path) == 0 {
-		return c.flat()
+		return join(c.flat(), back)
 	}
 	if name, _ := fieldPath(p.Path); name != "" {
 		if p.Root == ir.RootVar && p.Name == "this" && a.hasThis() && strings.HasPrefix(name, "->") && a.hides(name) {
@@ -651,15 +656,14 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		}
 		f, all := c.field(name)
 		if !all {
-			f = join(a.narrow(p, name, c.whole), f)
+			f = join(a.narrow(p, name, c.whole.under(name)), f)
 		}
 		if hidden := a.eng.prog.magic(name); hidden != "" {
-			more, _ := c.field(hidden)
-			f = join(f, more)
+			f = join(f, c.inside(hidden))
 		}
-		return f
+		return join(f, back)
 	}
-	return c.flat()
+	return join(c.flat(), back)
 }
 
 // objectSource returns the kinds a read of a property or an element is
@@ -727,6 +731,9 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 	}
 	c := e.m[key]
 	name, exact := fieldPath(dst.Path)
+	if name == "" || depth(name) < len(dst.Path) || slices.ContainsFunc(dst.Path, func(acc ir.Accessor) bool { return renames(acc.Key) }) {
+		f = f.loosen()
+	}
 	switch {
 	case name != "":
 		steps := depth(name)
@@ -781,6 +788,9 @@ func (a *analysis) keep(dst ir.Place, f fact) {
 		return
 	}
 	name := storedName(dst.Path)
+	if name == "" || depth(name) < len(dst.Path) {
+		f = f.loosen()
+	}
 	if a.kept == nil {
 		a.kept = map[string]*kept{}
 	}
@@ -801,7 +811,11 @@ func (a *analysis) weakWrite(e *env, v ir.Value, f fact) {
 	a.keep(dst, f)
 	key := a.key(dst)
 	c := e.m[key]
-	if name, _ := fieldPath(dst.Path); name != "" {
+	name, _ := fieldPath(dst.Path)
+	if len(dst.Path) > 0 && (name == "" || depth(name) < len(dst.Path)) {
+		f = f.loosen()
+	}
+	if name != "" {
 		e.set(key, c.withField(name, f, true))
 		return
 	}
@@ -928,7 +942,7 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		if len(in.Args) < 2 {
 			return
 		}
-		f := a.read(e, in.Args[1], in.Span)
+		f := a.read(e, in.Args[1], in.Span).loosen()
 		if len(f) == 0 {
 			return
 		}
@@ -1046,6 +1060,9 @@ func (a *analysis) array(e *env, in *ir.Instr) {
 			c = c.withField("["+kc.Text, f, true)
 		default:
 			numbered = false
+			if renames(k) {
+				f = f.loosen()
+			}
 			c = c.withField(anyElement, f, true)
 			c = c.withField(anyKey, a.read(e, k, in.Span), true)
 		}
@@ -1454,6 +1471,9 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 	// A callee that is itself computed is unknown code.
 	unknown := func() {
 		f := join(a.readAll(e, in.Args, in.Span), recv)
+		if !keepsColumns(k, in) {
+			f = f.loosen()
+		}
 		a.setDst(e, in, f.step(a.path, in.Span, "returned by `"+desc+"`"))
 	}
 	if c.Kind == ir.CallDynamic && len(targets) > 0 {
@@ -1584,6 +1604,9 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 			from = recv
 		}
 		from = from.without(fl.Removes).escape(fl.Quoted)
+		if !keepsColumns(k, in) {
+			from = from.loosen()
+		}
 		switch fl.To.Kind {
 		case PosReceiver:
 			if recvValue != nil {
@@ -1679,7 +1702,7 @@ func (a *analysis) variablesOf(e *env, v ir.Value, flat fact) state {
 		return st
 	}
 	if len(p.Path) > 0 || a.source(p) != nil {
-		st[wildKey] = cell{whole: flat}
+		st[wildKey] = cell{whole: flat.loosen()}
 		return st
 	}
 	c := a.cellOf(e, p)
@@ -1693,7 +1716,7 @@ func (a *analysis) variablesOf(e *env, v ir.Value, flat fact) state {
 		whole = join(whole, ff.f)
 	}
 	if len(whole) > 0 {
-		st[wildKey] = cell{whole: whole}
+		st[wildKey] = cell{whole: whole.loosen()}
 	}
 	return st
 }

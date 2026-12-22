@@ -39,7 +39,8 @@ type queryPart struct {
 // An empty name means the column is not known.
 type column struct {
 	name   string
-	values []int // indexes into the values of the query
+	as     string // the name it has in the row
+	values []int  // indexes into the values of the query
 }
 
 // query is what the text of a query says it does to the database.
@@ -48,6 +49,7 @@ type query struct {
 	tables  []string
 	columns []column // written, or read when the query reads
 	all     bool     // a reading query takes every column
+	renamed bool     // and not all of them under their names
 	values  []queryValue
 }
 
@@ -55,8 +57,10 @@ const identifier = "[`\"\\[]?([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*
 
 var (
 	insertQuery = regexp.MustCompile(`(?is)^\s*(?:insert|replace)\s+(?:ignore\s+)?into\s+` + identifier + `\s*(?:\(([^()]*)\))?\s*values\s*\((.*)\)`)
+	insertMade  = regexp.MustCompile(`(?is)^\s*(?:insert|replace)\s+(?:ignore\s+)?into\s+` + identifier + `\s*(?:set\s+)?(\x01\d+\x02)\s*;?\s*$`)
 	updateQuery = regexp.MustCompile(`(?is)^\s*update\s+` + identifier + `\s+set\s+(.*)$`)
 	selectQuery = regexp.MustCompile(`(?is)^\s*select\s+(.*?)\sfrom\s(.*)$`)
+	innerQuery  = regexp.MustCompile(`(?i)\bselect\b`)
 	readTable   = regexp.MustCompile(`(?is)(?:^|\sjoin\s)\s*` + identifier)
 	whereClause = regexp.MustCompile(`(?is)\swhere\s`)
 	assignment  = regexp.MustCompile(`(?is)^\s*` + identifier + `\s*=`)
@@ -142,6 +146,10 @@ func parseQuery(text string) *query {
 		}
 		return q
 	}
+	if m := insertMade.FindStringSubmatch(text); m != nil {
+		// The program has a function for the columns and the values.
+		return &query{writes: true, tables: []string{tableName(m[1])}, columns: []column{{values: marks(m[2])}}}
+	}
 	if m := updateQuery.FindStringSubmatch(text); m != nil {
 		q := &query{writes: true, tables: []string{tableName(m[1])}}
 		set := m[2]
@@ -164,6 +172,10 @@ func parseQuery(text string) *query {
 	if m := selectQuery.FindStringSubmatch(text); m != nil {
 		q := &query{}
 		from := m[2]
+		// The rows of a union or of a query inside this one may have
+		// other names.
+		q.renamed = len(innerQuery.FindAllStringIndex(text, 2)) > 1
+		q.all = q.renamed
 		for _, end := range []string{" where ", " group ", " order ", " limit ", " having "} {
 			if i := strings.Index(strings.ToLower(from), end); i >= 0 {
 				from = from[:i]
@@ -179,17 +191,29 @@ func parseQuery(text string) *query {
 		}
 		for _, part := range splitList(m[1]) {
 			part = strings.TrimSpace(part)
+			as := ""
 			if i := strings.LastIndex(strings.ToLower(part), " as "); i >= 0 {
-				part = part[:i]
+				part, as = strings.TrimSpace(part[:i]), strings.Trim(strings.TrimSpace(part[i+4:]), "`\"'[]")
 			}
 			n := lastName.FindStringSubmatch(part)
 			if n == nil || strings.ContainsAny(part, "(*\x01") || n[0] != strings.TrimSpace(part) && !strings.HasSuffix(strings.TrimSpace(part), n[0]) {
 				q.all = true
+				if part != "*" && !strings.HasSuffix(part, ".*") {
+					q.renamed = true // an expression has a name of its own
+				}
 				continue
 			}
 			// "name alias" names the column first: take the first word.
 			words := strings.Fields(part)
-			q.columns = append(q.columns, column{name: tableName(strings.Trim(words[0], "`\"[]"))})
+			name := tableName(strings.Trim(words[0], "`\"[]"))
+			switch {
+			case as != "":
+			case len(words) > 1:
+				as = strings.Trim(words[len(words)-1], "`\"'[]")
+			default:
+				as = name
+			}
+			q.columns = append(q.columns, column{name: name, as: as})
 		}
 		return q
 	}
@@ -205,6 +229,7 @@ func (a *analysis) findTexts() map[string][]*ir.Instr {
 	texts := map[string][]*ir.Instr{}
 	other := map[string]bool{}
 	a.textAt = map[*ir.Instr]textPos{}
+	a.made = map[string][]*ir.Instr{}
 	for _, blk := range a.fn.Blocks {
 		for i := range blk.Instrs {
 			in := &blk.Instrs[i]
@@ -213,6 +238,9 @@ func (a *analysis) findTexts() map[string][]*ir.Instr {
 				continue
 			}
 			key := a.key(*in.Dst)
+			if in.Op == ir.OpCall && len(in.Dst.Path) == 0 {
+				a.made[key] = append(a.made[key], in)
+			}
 			text := in.Op == ir.OpConcat
 			if in.Op == ir.OpAssign && len(in.Args) == 1 {
 				switch v := in.Args[0].(type) {
@@ -380,18 +408,31 @@ func (a *analysis) runQuery(e *env, in *ir.Instr, arg, params ir.Value) fact {
 					return a.read(e, v.value, in.Span)
 				}
 				return a.elementOf(e, params, v.param, in.Span)
-			})
+			}, func(v queryValue, f fact) fact { return a.columnsOf(e, v.value, f, in.Span) })
 			continue
 		}
 		a.readsStore = true
 		for _, table := range q.tables {
 			rows := a.eng.stored[tablePrefix+table]
-			var f fact
+			if rows == nil {
+				continue
+			}
+			f := rows.whole
 			if q.all {
-				f = rows.read("", false)
+				for _, name := range sortedKeys(rows.fields) {
+					as := name
+					if q.renamed {
+						as = ""
+					}
+					f = join(f, rows.fields[name].stored(as))
+				}
 			}
 			for _, col := range q.columns {
-				f = join(f, rows.read(col.name, true))
+				as := col.as
+				if q.renamed {
+					as = ""
+				}
+				f = join(f, rows.fields[col.name].stored(as))
 			}
 			out = join(out, f.step(a.path, in.Span, "read back from the table `"+table+"`, where an earlier request stored it"))
 		}
@@ -431,7 +472,7 @@ func (a *analysis) queries(in *ir.Instr, arg ir.Value) []*query {
 
 // keepRows records the request data a query writes to its table. read gives
 // the taint of each value of the query.
-func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact) {
+func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact, columns func(queryValue, fact) fact) {
 	if !a.report {
 		return
 	}
@@ -439,7 +480,12 @@ func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact) 
 	for _, col := range q.columns {
 		var f fact
 		for _, i := range col.values {
-			f = join(f, read(q.values[i]))
+			v := q.values[i]
+			got := read(v).loosen()
+			if col.name == "" && columns != nil {
+				got = columns(v, got)
+			}
+			f = join(f, got)
 		}
 		f = a.storedForm(f).step(a.path, in.Span, "stored in the table `"+q.tables[0]+"`")
 		if len(f) == 0 {
@@ -451,8 +497,65 @@ func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact) 
 		if a.kept[name] == nil {
 			a.kept[name] = &kept{}
 		}
-		a.kept[name].add(col.name, f)
+		if col.name != "" {
+			a.kept[name].add(col.name, f)
+			continue
+		}
+		for _, it := range f {
+			column := it.from.column
+			it.from.column = ""
+			a.kept[name].add(column, fact{it})
+		}
 	}
+}
+
+// columnsOf tells the columns of data that a function turned into a part of
+// a query: in "UPDATE t SET " . set($data) the keys of $data are the names.
+// An item gets the column of the element it is in. It gets none when it is
+// in several, or in the array as a whole.
+func (a *analysis) columnsOf(e *env, v ir.Value, f fact, span ir.Span) fact {
+	made, ok := v.(ir.Place)
+	if !ok || len(made.Path) > 0 || len(f) == 0 {
+		return f
+	}
+	at := map[origin]string{}
+	calls := a.made[a.key(made)]
+	if len(calls) == 0 {
+		return f
+	}
+	put := func(g fact, column string) {
+		for _, it := range g.loosen() {
+			if old, seen := at[it.from]; seen && old != column {
+				at[it.from] = ""
+				continue
+			}
+			at[it.from] = column
+		}
+	}
+	for _, call := range calls {
+		for _, arg := range call.Args {
+			p, ok := arg.(ir.Place)
+			if !ok || len(p.Path) > 0 || a.source(p) != nil {
+				put(a.read(e, arg, span), "")
+				continue
+			}
+			c := a.cellOf(e, p)
+			put(c.whole, "")
+			for _, ff := range c.fields {
+				name, isKey := strings.CutPrefix(ff.name, "[")
+				if !isKey || ff.name == anyElement || ff.name == anyKey || strings.Contains(name, nested) || strings.Trim(name, "0123456789") == "" {
+					name = ""
+				}
+				put(ff.f, strings.ToLower(name))
+			}
+		}
+	}
+	out := make(fact, len(f))
+	for i, it := range f {
+		it.from.column = at[it.from]
+		out[i] = it
+	}
+	return out
 }
 
 // queryArgs returns the arguments of a call that are the text of a query:

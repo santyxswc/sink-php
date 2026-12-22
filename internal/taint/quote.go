@@ -249,7 +249,7 @@ func (a *analysis) findEnds() map[string]quoteState {
 // inside a literal.
 func (a *analysis) concat(e *env, in *ir.Instr) fact {
 	if !a.eng.quoting {
-		return a.readAll(e, in.Args, in.Span)
+		return a.readAll(e, in.Args, in.Span).loosen()
 	}
 	if a.u.ends == nil {
 		a.u.ends = a.findEnds()
@@ -289,5 +289,5 @@ func (a *analysis) concat(e *env, in *ir.Instr) fact {
 		}
 		s = after(s, end)
 	}
-	return out
+	return out.loosen() // a text has no columns
 }

@@ -247,7 +247,7 @@ func (a *analysis) bind(e *env, in *ir.Instr) {
 						}
 					}
 					return out
-				})
+				}, nil)
 			}
 		}
 	}

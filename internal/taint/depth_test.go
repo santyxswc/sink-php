@@ -15,6 +15,8 @@ func TestDeepPaths(t *testing.T) {
 		{"the values of an array in an object in an object", row + "$p->put('a', $_GET['v']);\n$p->names();", nil},
 		{"and they are found", row + "$p->put('a', $_GET['v']);\n$p->values();", []string{at(6, xss)}},
 		{"and so are the keys", row + "$p->put($_GET['k'], 1);\n$p->names();", []string{at(5, xss)}},
+		{"an append is an element, not a key", "$d[] = $_GET['v'];\nforeach ($d as $k => $v) {\n  echo $k;\n  echo $v;\n}", []string{at(5, xss)}},
+		{"an append to an element", "$d['a'][] = $_GET['v'];\necho $d['b'][0];\necho $d['a'][0];", []string{at(4, xss)}},
 		{"three keys", "$d['a']['b']['c'] = $_GET['v'];\necho $d['a']['b']['x'];\necho $d['a']['b']['c'];", []string{at(4, xss)}},
 		{"four keys are three", "$d['a']['b']['c']['d'] = $_GET['v'];\necho $d['a']['b']['x']['d'];\necho $d['a']['b']['c']['x'];", []string{at(4, xss)}},
 		{"a clean value on the way", "$d = $_GET;\n$d['a']['b'] = [];\necho $d['a']['b']['c'];\necho $d['a']['x']['c'];", []string{at(5, xss)}},

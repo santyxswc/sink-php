@@ -100,35 +100,8 @@ func leftBy(pattern string) (left charset, ok bool) {
 	if escapes := len(body) - len(strings.TrimRight(body, `\`)); escapes%2 == 1 || body[0] == ']' {
 		return left, false // the last bracket is one more character of the class
 	}
-	for i := 0; i < len(body); {
-		from, class, next := classItem(body, i)
-		switch {
-		case next < 0:
-			return left, false
-		case class:
-			if !left.addClass(from) {
-				return left, false
-			}
-			i = next
-			continue
-		}
-		i = next
-		if i+1 >= len(body) || body[i] != '-' {
-			left.addRange(from, from)
-			continue
-		}
-		to, class, next := classItem(body, i+1)
-		switch {
-		case next < 0:
-			return left, false
-		case class: // [a-\w] is "a", "-" and \w
-			left.addRange(from, from)
-			left['-'] = true
-			i++
-		default:
-			left.addRange(from, to)
-			i = next
-		}
+	if left, ok = classChars(body); !ok {
+		return left, false
 	}
 	if strings.Contains(flags, "i") {
 		for c := 'a'; c <= 'z'; c++ {
@@ -137,6 +110,42 @@ func leftBy(pattern string) (left charset, ok bool) {
 		}
 	}
 	return left, true
+}
+
+// classChars returns the characters of a class, given what is between its
+// brackets.
+func classChars(body string) (set charset, ok bool) {
+	for i := 0; i < len(body); {
+		from, class, next := classItem(body, i)
+		switch {
+		case next < 0:
+			return set, false
+		case class:
+			if !set.addClass(from) {
+				return set, false
+			}
+			i = next
+			continue
+		}
+		i = next
+		if i+1 >= len(body) || body[i] != '-' {
+			set.addRange(from, from)
+			continue
+		}
+		to, class, next := classItem(body, i+1)
+		switch {
+		case next < 0:
+			return set, false
+		case class: // [a-\w] is "a", "-" and \w
+			set.addRange(from, from)
+			set['-'] = true
+			i++
+		default:
+			set.addRange(from, to)
+			i = next
+		}
+	}
+	return set, true
 }
 
 // classItem reads one item of a class of characters at a position: a

@@ -1024,6 +1024,7 @@ The code is `internal/taint/constant.go`. Before the taint analysis, each functi
 Two paths that join keep what they have in common. What is known is then written into the code:
 
 * A branch on a known condition becomes a jump. `==` counts only when its result does not depend on the version of PHP.
+* A function is also analyzed apart for each key it is asked for, when the key picks an element of something that is not its own: a global variable, a superglobal, a static or a property. After `function conf($k) { global $conf; return $conf[$k]; }`, `conf('dir')` does not return what is in `$conf['name']`, and a finding names the parameter of the request, `$_POST["email"]`, not `$_POST[$name]`.
 * A variable with a known value becomes the constant, also as a key: `$row[$k]` with `$k = 'id'` is `$row['id']`, and a pattern of `preg_match()` kept in a variable is read.
 * `$$n` becomes the variable, or a read or write of one of several. When only the start is known, `${'f_' . $k} = $v` taints the variables whose names start with `f_`, and no other.
 * `$fn($x)` with `$fn = 'intval'` becomes `intval($x)`.
@@ -1112,6 +1113,8 @@ A function has at most 16 such summaries; later calls use the general one. They 
 The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. When the object is not known, the result still has a class if every method of the program with that name declares the same one, except for the methods that the database classes of PHP have too. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
 
 **Lists of allowed characters.** `preg_replace('/[^a-z0-9]+/i', '', $x)` takes out what is not in a list, so the code (`internal/taint/charset.go`) works out which characters may be left, with the ones of the replacement. If they are only letters, digits, `_`, `-` and `.`, the result is clean. Without `<`, `>`, quotes, backticks and `=` it is clean for HTML. Without quotes and backslashes it is escaped for SQL: safe between quotes, and still reported outside them, because `1 OR 1` needs none. The expression must be one negated class with nothing else, and the replacement a text without `$` or `\`.
+
+**Groups of a match.** `preg_match('/^(\d+)-(.*)$/', $x, $m)` fills `$m` with one text for each group. When the pattern is a constant, the code (`internal/taint/capture.go`) reads what each group can hold: `$m[1]` is only digits and is clean, `$m[2]` and the whole match `$m[0]` keep the taint. A pattern with something the reader does not follow (named groups, references, inline options) leaves everything in `$m` tainted, as before.
 
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 

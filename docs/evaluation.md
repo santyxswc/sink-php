@@ -514,6 +514,7 @@ at random, and each was read in the code along its trace. Nothing was run.
 | None | v0.6.0 | 135 / 234 | | | | |
 | Third, seed 20261224 | during v0.7.0, with fields followed across calls | 88 / 155 | 30 + 30 | 11 | 1 | 47 |
 | None | v0.7.0, with the causes of the third sample marked below | 76 / 113 | | | | |
+| Fourth, seed 20261225, **two other projects**: FreshRSS 1.31.0 / Piwigo 16.5.0 | after v0.7.0 | 223 / 920 | 30 + 30 | 0 | 4 | 56 |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -524,6 +525,24 @@ and 11 in 60 (18%) in the third; the 95% interval of the last goes from 11% to
 30%. The changes made after the third sample remove 14 of its 47 false
 positives and keep its 11 real flows and the one of low impact. No precision
 is given for that version, since it was improved on the same sample.
+
+The fourth sample answers another question: how the tool does on code that was
+never used to improve it. **None of its 60 findings was real**; 4 are real
+flows of low impact. The 95% interval goes from 0% to 6%. So the 18% of the
+third sample says how far the tool got on the two projects it was improved
+on, and must not be expected on others. The causes, one for each of the 56
+false positives:
+
+| Cause in the fourth sample | Findings |
+|----------------------------|----------|
+| One key of a global array or one property taints the others | 17 |
+| A constant, a default or the type of an argument picks a branch of a helper | 12 |
+| A validator of the program gets an array and the name of a key, and ends the request | 8 |
+| A method is found by its name alone, in a class that has nothing to do with it | 5 |
+| An escape function that calls itself for arrays, or encodes each part of a URL | 4 |
+| A validator of the program that answers true or false | 3 |
+| All the superglobals are escaped when the program starts | 3 |
+| Others | 4 |
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows
@@ -546,7 +565,7 @@ The causes found, and what was done:
 | A method of a library class was taken for one of the program with the same name, although the type was declared | Fixed in v0.7.0 |
 | The class of a result was not used when the object was not known, so another method with the same name was taken. 10 in the third sample | Fixed in v0.7.0 |
 | `(array) $x` mixed the keys of an array with its values. 4 in the third sample | Fixed in v0.7.0 |
-| One key or property that is computed taints the others of an object or a configuration array. 8 in the third sample | Open |
+| One key or property that is computed taints the others of an object or a configuration array. 8 in the third sample | Partly fixed after v0.7.0: a function that returns the element it is asked for is analyzed for each key |
 | `$$name` is read as any variable. 3 in the third sample | Fixed after v0.7.0 when the name, a list it is taken from or its start is in the code. 2 of the 3 |
 | What is stored in a table is not told apart by column in every query. 3 in the third sample | Fixed after v0.7.0: the taint of a row remembers its column |
 | A loop that removes the elements that fail a check was not a guard | Fixed after v0.7.0 |

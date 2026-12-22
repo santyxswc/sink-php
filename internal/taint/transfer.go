@@ -1692,7 +1692,10 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 					continue
 				}
 				if dst, ok := in.Args[j].(ir.Place); ok {
-					a.write(e, dst, from.step(a.path, in.Span, "written to `"+shown(dst)+"` by `"+desc+"`"), in.Span)
+					found := from.step(a.path, in.Span, "written to `"+shown(dst)+"` by `"+desc+"`")
+					if !a.captured(e, in, k, dst, found) {
+						a.write(e, dst, found, in.Span)
+					}
 				}
 			}
 			continue

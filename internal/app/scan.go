@@ -339,16 +339,22 @@ func (s Scanner) finish(findings []domain.Finding, stats *Stats) []domain.Findin
 			stats.Suppressed++
 			continue
 		}
-		if s.Baseline[f.Fingerprint] {
-			stats.Baselined++
-			continue
-		}
-
 		snippet := strings.TrimSpace(line)
 		if len(snippet) > maxSnippetBytes {
 			snippet = snippet[:maxSnippetBytes]
 		}
 		f.Snippet = strings.ToValidUTF8(snippet, "\uFFFD")
+		kept = append(kept, f)
+	}
+	// The baseline names flaws, so it is applied to them: the other places
+	// of a known one are known too.
+	flaws := group(kept)
+	kept = flaws[:0]
+	for _, f := range flaws {
+		if s.Baseline[f.Fingerprint] {
+			stats.Baselined++
+			continue
+		}
 		kept = append(kept, f)
 	}
 	return kept

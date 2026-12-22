@@ -75,8 +75,13 @@ func given(blk *ir.Block, p ir.Place) ir.Value {
 // inside a block. It returns the index of the instruction that computed it, or
 // -1, and whether the value is true when that instruction gives something true.
 func behind(blk *ir.Block, temp int) (def int, holds bool) {
+	return behindAt(blk, temp, len(blk.Instrs))
+}
+
+// behindAt is behind for the value that a temporary has at an index.
+func behindAt(blk *ir.Block, temp, end int) (def int, holds bool) {
 	holds = true
-	def = definition(blk, temp, len(blk.Instrs))
+	def = definition(blk, temp, end)
 	for n := 0; def >= 0 && n < maxNegations; n++ {
 		in := &blk.Instrs[def]
 		negated := in.Op == ir.OpUnary && in.Name == "!"

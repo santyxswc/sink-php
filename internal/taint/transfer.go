@@ -82,13 +82,15 @@ type analysis struct {
 	views   map[int][]*unit   // temporaries that hold a rendered template, with the template files
 	written map[string]bool   // top-level code: the variables it assigns
 
-	refine        map[int][]refinement // what the branch at the end of a block says, by block
-	pairs         []pair               // the copies that checks may be about (see copy.go)
-	loops         map[int][]int        // the pairs of the loop that a block is the head of
-	enters        map[int][]int        // the pairs of the loops that a block leads to
-	checkedPlaces map[string]ir.Place  // the elements that guards may be about, by key
-	guardKeys     map[string][]string  // the guards there may be about each variable
-	filters       map[int]*ir.Instr    // the callbacks of array_filter, by the temporary with their answer
+	refine        map[int][]refinement    // what the branch at the end of a block says, by block
+	flags         []flag                  // the variables that keep the answer of a check (see flag.go)
+	flagValues    map[*ir.Instr]flagValue // what the assignments of flags give them
+	pairs         []pair                  // the copies that checks may be about (see copy.go)
+	loops         map[int][]int           // the pairs of the loop that a block is the head of
+	enters        map[int][]int           // the pairs of the loops that a block leads to
+	checkedPlaces map[string]ir.Place     // the elements that guards may be about, by key
+	guardKeys     map[string][]string     // the guards there may be about each variable
+	filters       map[int]*ir.Instr       // the callbacks of array_filter, by the temporary with their answer
 }
 
 // newAnalysis prepares the analysis of a unit.
@@ -855,8 +857,12 @@ func (a *analysis) setDst(e *env, in *ir.Instr, f fact) {
 
 // instr applies one instruction to the state.
 func (a *analysis) instr(e *env, in *ir.Instr) {
+	flags := a.flagged(e, in)
 	a.execute(e, in)
 	a.noteCopy(e, in)
+	for _, key := range sortedKeys(flags) {
+		e.set(key, guardCell(flags[key]))
+	}
 }
 
 // execute stores what one instruction computes.

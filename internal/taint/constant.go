@@ -225,7 +225,8 @@ func (p *program) fold(fn *ir.Function, params map[string]known) *ir.Function {
 }
 
 // worthFolding reports whether a function may have anything to write in: a
-// variable that is given a constant or an array, or something done by name.
+// variable that is given a constant or an array, a regular expression put
+// together from pieces, or something done by name.
 // Most functions have not, and are spared the analysis.
 func worthFolding(fn *ir.Function) bool {
 	arrays := map[int]bool{}
@@ -249,6 +250,10 @@ func worthFolding(fn *ir.Function) bool {
 					if v.Root == ir.RootMerge || v.IsTemp() && arrays[v.ID] {
 						return true
 					}
+				}
+			case ir.OpConcat:
+				if startsPattern(in) {
+					return true
 				}
 			case ir.OpCall:
 				if calledFunction(in) == "settype" {

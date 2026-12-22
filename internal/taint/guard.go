@@ -58,6 +58,7 @@ func guardKinds(c cell) Kinds {
 
 // refinement is what one outcome of a branch says about a place.
 type refinement struct {
+	falsy   bool // the place is empty, null, 0 or false; on the other way out it is true
 	onTrue  bool // the outcome: the condition held, or it did not
 	place   ir.Place
 	kinds   Kinds
@@ -112,7 +113,7 @@ func (a *analysis) findGuards() {
 			if a.refine == nil {
 				a.refine = map[int][]refinement{}
 			}
-			a.refine[blk.ID] = append(a.refine[blk.ID], refinement{place: cond, kinds: a.all, span: blk.Term.Span})
+			a.refine[blk.ID] = append(a.refine[blk.ID], refinement{falsy: true, place: cond, kinds: a.all, span: blk.Term.Span})
 			note(cond)
 		}
 		if !ok || !cond.IsTemp() {
@@ -134,6 +135,7 @@ func (a *analysis) findGuards() {
 			note(r.place)
 		}
 	}
+	a.findFlags(note)
 	a.findCopies(tested, note)
 }
 
@@ -228,7 +230,7 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 			return nil
 		}
 		if p, ok := checkable(in.Args[0]); ok {
-			return []refinement{{onTrue: holds == empty, place: p, kinds: a.all, span: in.Span}}
+			return []refinement{{falsy: in.Name != "isset", onTrue: holds == empty, place: p, kinds: a.all, span: in.Span}}
 		}
 	case ir.OpBinary:
 		// A check compared with the outcome it is asked for.
@@ -288,12 +290,21 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 			if !ok {
 				continue
 			}
+			removes := g.Removes
 			if g.Pattern >= 0 {
-				if pattern, isConst := constString(in.Args, g.Pattern); !isConst || !harmlessPattern(pattern) {
+				pattern, isConst := constString(in.Args, g.Pattern)
+				if !isConst {
+					continue
+				}
+				through, ok := letThrough(pattern)
+				if !ok {
+					continue
+				}
+				if removes &= a.harmless(&through); removes == 0 {
 					continue
 				}
 			}
-			r := refinement{onTrue: holds, place: p, kinds: g.Removes, span: in.Span}
+			r := refinement{onTrue: holds, place: p, kinds: removes, span: in.Span}
 			for _, t := range g.Trusted {
 				if t < len(in.Args) {
 					r.trusted = append(r.trusted, in.Args[t])
@@ -376,6 +387,9 @@ func (a *analysis) Refine(block *ir.Block, succ int, out state) state {
 	a.crossed(e, block, succ)
 	for _, r := range checks {
 		if r.onTrue != (succ == 0) {
+			if r.falsy {
+				a.raised(e, r.place)
+			}
 			continue
 		}
 		if a.trusts(e, &r) {
@@ -419,6 +433,7 @@ func (a *analysis) learn(e *env, r *refinement) {
 			e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
 		}
 	}
+	a.keepsFlags(e, r)
 	a.spread(e, r)
 }
 
@@ -480,140 +495,6 @@ func (a *analysis) unguard(e *env, dst ir.Place) {
 func partOf(inner, outer string) bool {
 	rest, ok := strings.CutPrefix(inner, outer)
 	return ok && (strings.HasPrefix(rest, "[") || strings.HasPrefix(rest, "->") || strings.HasPrefix(rest, "::"))
-}
-
-// harmlessPattern reports whether a regular expression, written with its
-// delimiters, matches the whole value and lets through only letters,
-// digits, "_", "-" and ".": text that cannot change the meaning of a
-// query, a command, a path or a page.
-//
-// The check is syntactic and strict: anything it does not recognize makes
-// the answer no. A "$" also matches before a final line break, which is
-// accepted here.
-func harmlessPattern(pattern string) bool {
-	if len(pattern) < 4 {
-		return false
-	}
-	open := pattern[0]
-	shut := open
-	switch open {
-	case '(':
-		shut = ')'
-	case '{':
-		shut = '}'
-	case '[':
-		shut = ']'
-	case '<':
-		shut = '>'
-	}
-	end := strings.LastIndexByte(pattern, shut)
-	if end <= 0 || isBareWord(open) {
-		return false
-	}
-	body, flags := pattern[1:end], pattern[end+1:]
-	for _, f := range flags {
-		// m makes ^ and $ match at every line; x and s change the syntax.
-		if f != 'i' && f != 'D' && f != 'u' && f != 'A' {
-			return false
-		}
-	}
-	switch {
-	case strings.HasPrefix(body, "^"):
-		body = body[1:]
-	case strings.HasPrefix(body, `\A`):
-		body = body[2:]
-	default:
-		return false
-	}
-	switch {
-	case strings.HasSuffix(body, `\z`), strings.HasSuffix(body, `\Z`):
-		body = body[:len(body)-2]
-	case strings.HasSuffix(body, "$") && !strings.HasSuffix(body, `\$`):
-		body = body[:len(body)-1]
-	default:
-		return false
-	}
-
-	harmless := func(b byte) bool { return isBareWord(b) || b == '-' || b == '.' }
-	for i := 0; i < len(body); i++ {
-		switch b := body[i]; {
-		case isBareWord(b) || b == '-':
-		case b == '+' || b == '*' || b == '?' || b == '(' || b == ')':
-			// Quantifiers and plain groups. "(?" starts a construct
-			// this check does not follow.
-			if b == '(' && i+1 < len(body) && body[i+1] == '?' {
-				return false
-			}
-		case b == '{':
-			// {n}, {n,}, {n,m}
-			j := i + 1
-			for j < len(body) && (body[j] == ',' || body[j] >= '0' && body[j] <= '9') {
-				j++
-			}
-			if j >= len(body) || body[j] != '}' {
-				return false
-			}
-			i = j
-		case b == '\\':
-			if i++; i >= len(body) {
-				return false
-			}
-			if c := body[i]; c != 'd' && c != 'w' && c != '.' && c != '-' && c != '_' {
-				return false
-			}
-		case b == '[':
-			i++
-			if i < len(body) && body[i] == '^' {
-				return false // a negated class lets everything else through
-			}
-			first := i
-			for ; i < len(body) && body[i] != ']'; i++ {
-				c := body[i]
-				if c == '\\' {
-					if i++; i >= len(body) {
-						return false
-					}
-					if c = body[i]; c != 'd' && c != 'w' && c != '.' && c != '-' && c != '_' {
-						return false
-					}
-					continue
-				}
-				if !harmless(c) {
-					return false
-				}
-				// A "-" between two characters makes a range, which lets
-				// through everything in between: [.-z] includes "<" and
-				// "/". Only ranges within the digits or within one case
-				// of the letters are accepted.
-				if c == '-' && i > first && i+1 < len(body) && body[i+1] != ']' {
-					if !sameRange(body[i-1], body[i+1]) || (i >= first+2 && body[i-2] == '\\') {
-						return false
-					}
-				}
-			}
-			if i >= len(body) {
-				return false
-			}
-		default:
-			// "|" would need each branch anchored; "." is any character.
-			return false
-		}
-	}
-	return true
-}
-
-// sameRange reports whether lo-hi is a range within the digits, the lower
-// case letters or the upper case letters.
-func sameRange(lo, hi byte) bool {
-	switch {
-	case lo >= '0' && lo <= '9':
-		return hi >= lo && hi <= '9'
-	case lo >= 'a' && lo <= 'z':
-		return hi >= lo && hi <= 'z'
-	case lo >= 'A' && lo <= 'Z':
-		return hi >= lo && hi <= 'Z'
-	}
-	return false
 }
 
 // isBareWord reports whether b is an ASCII letter, a digit or "_".

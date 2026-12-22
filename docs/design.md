@@ -475,11 +475,11 @@ foreach ($rows as $row) {
 
 The text of an array is `Array`, so its keys are left out where a value is turned into text: `echo`, `.`, `(string)` and the functions of PHP that work on text, such as `trim()` (`textFunctions` in `internal/taint/transfer.go`). Functions such as `json_encode()` and `print_r()` do print them. Tainted keys of an array four levels deep are not followed when it is stored in another one.
 
-A cell tracks at most 24 fields. Past that bound they fold from the deepest level up until they fit: the elements of a level into the element whose key is not known, then the level into the one it is in, and at last everything into the whole fact.
+A cell tracks at most 64 fields. Past that bound they fold from the deepest level up until they fit: the elements of a level into the element whose key is not known, then the level into the one it is in, and at last everything into the whole fact.
 
 **State.** A `state` maps a variable to its cell. Only tainted variables have an entry. Keys are `$name` for variables, `t<N>` and `m<N>` for temporaries and merge locals, `c:class::name` for static properties, and `*` for the wildcard entry ([Transfer functions](#transfer-functions)). Keys that start with `g:` are not taint: they are validation guards, and a state joins them by a different rule ([Validation guards](#validation-guards)).
 
-**Finite height.** Within one function the keys of a state come from the program text, a cell has at most 24 fields, a fact has at most 8 origins per label, and a kind set has at most 64 bits. Joining only adds to taint, and it only removes from guards, so each part moves one way. The lattice is therefore finite and the solver reaches a fixpoint.
+**Finite height.** Within one function the keys of a state come from the program text, a cell has at most 64 fields, a fact has at most 8 origins per label, and a kind set has at most 64 bits. Joining only adds to taint, and it only removes from guards, so each part moves one way. The lattice is therefore finite and the solver reaches a fixpoint.
 
 ### Transfer functions
 
@@ -801,13 +801,13 @@ ge.php:8:5: Untrusted data from `$_GET["y"]` reaches `echo` [php/reflected-xss]
       2. ge.php:8  reaches `echo`
 ```
 
-**The pattern of `preg_match`.** A guard with `safe-pattern` counts only if that argument is a string literal and `harmlessPattern` accepts it. The check is syntactic and errs on the side of no. A pattern is accepted when all of these hold.
+**The pattern of `preg_match`.** A guard with `safe-pattern` counts only if that argument is a string literal, or a text put together from literals and constants. `letThrough` (`internal/taint/pattern.go`) returns the characters that a text may have when the pattern matches all of it. If they are only letters, digits, `_`, `-`, `.` and `@`, the check removes every kind that the rule names. If they have none of `<`, `>`, `"`, `'`, `` ` `` and `=`, as in `/^[\d :-]+$/`, it removes only the one for the response. The reader errs on the side of no. It accepts a pattern when all of these hold.
 
-* It has delimiters (any non-word character, with `()`, `{}`, `[]` and `<>` as pairs) and its flags are only `i`, `D`, `u` and `A`. `m`, `s` and `x` are refused.
+* It has delimiters (any non-word character, with `()`, `{}`, `[]` and `<>` as pairs) and its flags are only `i`, `D`, `u`, `A`, `S` and `U`. `m`, `s` and `x` are refused.
 * The body starts with `^` or `\A` and ends with `$`, `\z` or `\Z`.
-* The body uses only letters, digits, `_` and `-`, the escapes `\d`, `\w`, `\.`, `\-` and `\_`, the quantifiers `+`, `*`, `?` and `{n}`, `{n,}`, `{n,m}`, plain groups `(...)`, and classes `[...]` of those characters and `.`. A class may not be negated.
+* The body uses only characters, the escapes `\d`, `\w`, `\s`, `\n`, `\r`, `\t` and `\xHH`, escaped punctuation, the quantifiers `+`, `*`, `?` and `{n}`, `{n,}`, `{n,m}`, the groups `(...)` and `(?:...)`, alternatives inside a group, and classes `[...]`, negated or not.
 
-It refuses `|`, an unescaped `.`, `\s`, `\S`, `(?:...)`, a class with a space, a quote or `/`, and a pattern that is not anchored at both ends. `/^[a-z0-9_]+$/i`, `/^\d+$/`, `/^\w{1,32}$/` and `/\A[a-z]+\z/` are accepted. A range in a class must lie within the digits or within one case of the letters: `[a-z]` and `[0-9]` pass, and `[.-z]` and `[A-z]`, which span `<`, `/` and `?`, do not. The test `guard_test.go` lists both sets.
+It refuses `|` outside a group, an unescaped `.`, `\S`, a reference to a group, `(?=...)`, and a pattern that is not anchored at both ends. `/^[a-z0-9_]+$/i`, `/^(asc|desc)$/`, `/^\w{1,32}$/` and `/\A[a-z]+\z/` let through only harmless text. A range has all that is between its ends: `[.-z]` has `<` and `/`, and `[A-z]` has `` ` `` and `\`. The test `guard_test.go` lists patterns of both sorts, and a fuzz test compares the reader with the regular expressions of Go.
 
 ```php
 <?php
@@ -828,9 +828,21 @@ pm.php:8:5: Untrusted data from `$_GET["w"]` reaches `echo` [php/reflected-xss]
       2. pm.php:8  reaches `echo`
 ```
 
+#### Answers kept in a variable
+
+`$ok = ctype_digit($id); if ($ok)` tests a variable and not a call. For each variable that a branch tests and each place that a check is about, the state keeps the kinds for which "if the variable is true, the place has passed" holds (`internal/taint/flag.go`). It holds for all the kinds after `$ok = false`, so it is still there where two ways join:
+
+```text
+$ok = true;
+if (!ctype_digit($id)) { $ok = false; }   // on one way $id has passed, on the other $ok is false
+if ($ok) { echo $id; }                    // no finding
+```
+
+`&&`, `&=` and a copy of the variable keep what is known. `||` and `|=` do not. A write to either of the two forgets it.
+
 **Limits of guards.**
 
-* **A check kept in a variable is not seen.** `$ok = is_numeric($a); if ($ok)` branches on `$ok`, not on a call.
+* **A check kept in a variable has to be close to it.** `$ok = is_numeric($a); if ($ok)` is followed ([Answers kept in a variable](#answers-kept-in-a-variable)), and an answer kept in a property or an element is not.
 * **A validator of the program must check the parameter itself.** One that checks a changed copy or a parameter it assigns again, or that is a method guessed from its name, teaches nothing to the caller.
 * **A check on a transformed copy checks the copy**, unless the transformation is a case fold. `(int) $k === 5` says nothing about `$k`, and neither does `trim($k) == 'x'`.
 * **A value derived before the check keeps its taint.** After `$name = 'x.' . $b; if (strtolower($b) == 'jpg')`, `$name` is still tainted. A plain copy is not ([Checks on a copy](#calls-and-summaries)).
@@ -843,14 +855,14 @@ pm.php:8:5: Untrusted data from `$_GET["w"]` reaches `echo` [php/reflected-xss]
 ```php
 <?php
 $a = $_GET['a'];
-$ok = is_numeric($a);
+$ok = is_numeric($a) || $force;
 if ($ok) {
     echo $a;
 }
 $b = $_GET['b'];
-$copy = $b;
+$name = 'x.' . $b;
 if (strtolower($b) == 'jpg') {
-    echo $copy;
+    echo $name;
 }
 $c = $_GET['c'];
 if (preg_match('/^[A-z]+$/', $c)) {
@@ -864,9 +876,9 @@ gl.php:5:5: Untrusted data from `$_GET["a"]` reaches `echo` [php/reflected-xss]
       1. gl.php:2  user input enters through `$_GET["a"]`
       2. gl.php:5  reaches `echo`
 gl.php:10:5: Untrusted data from `$_GET["b"]` reaches `echo` [php/reflected-xss]
-    echo $copy;
+    echo $name;
       1. gl.php:7  user input enters through `$_GET["b"]`
-      2. gl.php:8  assigned to `$copy`
+      2. gl.php:8  assigned to `$name`
       3. gl.php:10  reaches `echo`
 gl.php:14:5: Untrusted data from `$_GET["c"]` reaches `echo` [php/reflected-xss]
     echo $c;
@@ -1537,7 +1549,7 @@ There is no SQL injection here, and none is reported. But the title goes to the 
 | Bound | Value | Past it |
 | --- | --- | --- |
 | Origins per fact and label | 8 | Taint of further origins joins the first item. It is reported under that origin. |
-| Fields per cell | 24 | Fields fold into each other, and at last into the whole value. |
+| Fields per cell | 64 | Fields fold into each other, and at last into the whole value. |
 | Moves between fields in a summary | 256 | From then on the summary of that function speaks of whole values. |
 | Visits per block in the solver | 1000 | The function is counted in `Stats.NotSolved`. The states so far are used. |
 | Runs per function | 48 | The last results are kept, and the function is counted in `Stats.NotSettled`. |

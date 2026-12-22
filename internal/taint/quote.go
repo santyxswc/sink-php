@@ -64,9 +64,34 @@ func (f fact) escape(kinds Kinds) fact {
 	}
 	out := make(fact, len(f))
 	for i, it := range f {
-		moved := it.kinds & kinds & plainKinds
-		it.kinds = it.kinds&^moved | moved<<escapedShift
+		moved := it.kinds.live() & kinds
+		it.kinds = it.kinds&^(moved|moved<<bareShift) | moved<<escapedShift
 		out[i] = it
+	}
+	return out
+}
+
+// unescape returns the fact after a function that takes the escaping away. In
+// what comes from a parameter the kind gets the third bit: the first one says
+// nothing about data that was escaped (see carry).
+func (f fact) unescape() fact {
+	return f.each(func(it item) item {
+		moved := it.kinds >> escapedShift & plainKinds
+		it.kinds &^= moved << escapedShift
+		if it.label == labelSource {
+			it.kinds |= moved
+		} else {
+			it.kinds |= moved << bareShift
+		}
+		return it
+	})
+}
+
+// each returns the fact with a function applied to its items.
+func (f fact) each(do func(item) item) fact {
+	out := make(fact, len(f))
+	for i, it := range f {
+		out[i] = do(it)
 	}
 	return out
 }

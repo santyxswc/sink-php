@@ -1019,7 +1019,28 @@ The trace of a finding that crosses a call has no step for the placement.
 * Only single and double quotes count. A backtick-quoted name that holds an escaped value is reported.
 * Across calls and containers the state is followed. An outside-quotes use is reported, and the same use between quotes is not, in each of these: a value escaped in the caller and placed in the callee, a value escaped in the callee and placed in the caller (`$e = esc($c, $x); "... id = $e"`), an array element (`$a = ['k' => $id]; "... id = " . $a['k']`), an object property (`$o->p = $id; "... id = " . $o->p`), a property set by a constructor and read by a method, `implode(',', $ids)` with an escaped element, and a heredoc.
 
-**Functions that never return.** `if (!ctype_digit($id)) { fail('bad id'); }` protects what follows only if `fail()` ends the request. Before the analysis, `findDeadEnds` (`internal/taint/schedule.go`) works out which functions throw, exit or call another one that does on every path; control does not go past a call to one of them, except to the `catch` blocks around it. Functions that the program does not declare are taken to return, unless the model names them, like `abort()`. A method guessed from its name is taken to return as well.
+**Functions that never return.** `if (!ctype_digit($id)) { fail('bad id'); }` protects what follows only if `fail()` ends the request. Before the analysis, `findDeadEnds` (`internal/taint/schedule.go`) works out which functions throw, exit or call another one that does on every path; control does not go past a call to one of them, except to the `catch` blocks around it. Functions that the program does not declare are taken to return, unless the model names them, like `abort()`. A method guessed from its name is taken to return as well. `trigger_error($text, E_USER_ERROR)` ends the script, as it does in PHP unless the program sets a handler that goes on.
+
+### Request variables escaped at the start
+
+Many older programs escape everything that comes in, in a file that all the others include:
+
+```text
+function esc(&$v, $k) { $v = addslashes($v); }
+if (is_array($_GET)) { array_walk_recursive($_GET, 'esc'); }
+```
+
+Before the taint analysis, `liftSources` (`internal/taint/lift.go`) works out where this holds. It runs only when the program assigns to a whole request variable, which is also what `array_walk()` and `array_map()` become once their callback is known.
+
+* It is a forward problem that keeps what holds on every way. For each request variable it knows which kinds are gone and which are escaped for a quoted literal. The escaping function is followed, also when it calls itself for the arrays inside.
+* What a unit does is a pair for each variable: what holds at the end if nothing did at the entry, and if everything did. From that, the effect of an include or a call is applied without solving the unit again.
+* A unit starts with what holds at all the calls and includes of it that are known. A file that a front controller includes under a computed name counts here even when more than 16 files match, up to 512. A function that nothing is seen to call starts with what its file does, if the file is included. Anything else starts with nothing.
+* An empty variable, or one that is no array, has nothing to escape, and where `get_magic_quotes_gpc()` is true PHP has done it already.
+* The keys are not escaped. `stripslashes()` takes the escaping away.
+
+After that, `$_GET['id']` is read as data that was escaped: harmless between quotes in a query, and as dangerous as before outside them or in a page.
+
+Two limits. A file that is included with the escaping done could also be asked for directly, without it. And `stripslashes()` on a parameter of a function is not seen by the caller.
 
 ### Constant propagation
 
@@ -1315,6 +1336,8 @@ view.php:2:1: Untrusted data from `$_GET["t"]` reaches `echo` [php/reflected-xss
 ```
 
 The finding is at the sink, in `view.php`; the first trace step is in `index.php`.
+
+**Checks.** What the including code has checked before the include is still checked after it, unless the file, or one that it includes, writes to the variable.
 
 **Globals.** `global $x` in a function reads a store of the variables of the global scope. The store is the join of the state at the end of the top-level code of every file, without the taint that came in through an include. Which script ran before is not known inside a function, so any file may have set the variable. The store is not written by functions. When it grows, the functions that read it are analyzed again.
 

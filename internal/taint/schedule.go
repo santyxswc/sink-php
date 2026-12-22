@@ -284,7 +284,7 @@ func (eng *Engine) stopsAt(u *unit, in *ir.Instr, returns []bool) bool {
 	case in.Op != ir.OpCall || in.Call.Partial:
 		return false
 	case len(targets) == 0:
-		return in.Call.Kind == ir.CallFunction && eng.noReturn[normName(in.Call.Name)]
+		return in.Call.Kind == ir.CallFunction && (eng.noReturn[normName(in.Call.Name)] || raisesFatal(in))
 	case u.guesses[in]:
 		return false
 	}
@@ -475,4 +475,15 @@ func (s *schedule) next() []*unit {
 	}
 	slices.SortFunc(batch, func(a, b *unit) int { return a.id - b.id })
 	return batch
+}
+
+// raisesFatal reports whether a call is trigger_error($text, E_USER_ERROR),
+// which ends the script. A handler that the program sets may go on instead,
+// but one that does so for this level is rare.
+func raisesFatal(in *ir.Instr) bool {
+	if name := calledFunction(in); name != "trigger_error" && name != "user_error" || len(in.Args) < 2 {
+		return false
+	}
+	c, ok := in.Args[1].(ir.Const)
+	return ok && (c.Kind == ir.ConstName && normName(c.Text) == "e_user_error" || c.Kind == ir.ConstInt && c.Text == "256")
 }

@@ -18,6 +18,7 @@ func TestResponseType(t *testing.T) {
 		{"printed by a function", "function out($d) { echo $d; }\n" + json + "out($_GET['v']);", nil},
 		{"set by a function", "function json() { header('Content-Type: application/json'); }\njson();\n" + show, nil},
 		{"another header after it", json + "header('X-Name: ' . $n);\nheader('HTTP/1.1 404 Not Found');\nheader_remove('X-Name');\n" + show, nil},
+		{"the name of a function", json + "echo $_GET['v'] . '(' . json_encode($d) . ')';\necho \"{$_GET['w']}($d);\";\necho json_encode($d) . $_GET['x'];", []string{at(3, xss), at(4, xss)}},
 		{"printed before", show + "\n" + json, []string{at(2, xss)}},
 		{"on one path only", "if ($q) { header('Content-Type: application/json'); }\n" + show, []string{at(3, xss)}},
 		{"html after it", json + "header('Content-Type: text/html');\n" + show, []string{at(4, xss)}},

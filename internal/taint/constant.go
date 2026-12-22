@@ -959,9 +959,16 @@ func (p *program) prepare(workers int) {
 	parallel(workers, len(p.units), func(i int) {
 		u := p.units[i]
 		u.source = p.fold(u.source, nil)
-		u.fn = p.withLoops(splitReturns(u.source))
+		u.fn = p.shaped(u.file, u.source)
 	})
 	p.findPrefixes(p.units)
+}
+
+// shaped returns the function that the analysis runs on, with what PHP does
+// on its own made explicit: the calls of callbacks, the answers of a return
+// and what a loop leaves in an array.
+func (p *program) shaped(file *ir.File, fn *ir.Function) *ir.Function {
+	return p.withLoops(splitReturns(p.withCallbacks(file, fn)))
 }
 
 // noteGlobals records the global variables that a function may write.

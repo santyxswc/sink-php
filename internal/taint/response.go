@@ -128,3 +128,31 @@ func (a *analysis) leavesResponse(e *env) {
 	a.draft.inert = set && (a.draft.inert || !a.draft.returned)
 	a.draft.returned = true
 }
+
+// namesFunction reports whether an instruction prints a value followed by an
+// opening parenthesis, as in echo $callback . '(' . $json . ')'. That is a
+// script whatever its type says: another page loads it with a script tag, and
+// the value chooses what it runs.
+func (a *analysis) namesFunction(in *ir.Instr) bool {
+	parts := in.Args
+	if len(parts) == 1 {
+		p, ok := parts[0].(ir.Place)
+		if !ok || !p.IsTemp() {
+			return false
+		}
+		if a.texts == nil {
+			a.texts = a.findTexts()
+		}
+		made := a.texts[a.key(p)]
+		if len(made) != 1 || made[0].Op != ir.OpConcat {
+			return false
+		}
+		parts = made[0].Args
+	}
+	if len(parts) < 2 {
+		return false
+	}
+	_, isPlace := parts[0].(ir.Place)
+	next, isConst := parts[1].(ir.Const)
+	return isPlace && isConst && strings.HasPrefix(strings.TrimSpace(next.Text), "(")
+}

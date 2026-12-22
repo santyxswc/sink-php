@@ -1124,9 +1124,31 @@ foreach ($ids as $k => $id) {
 
 On the ways through the body that leave the element as it was, the copy in `$id` goes to the new array, with what the check said about it. This needs `$id` to be still the element: a body that assigns it, or passes it by reference, is not read this way. Only the blocks that come back to the head of the loop count, so a `try` around the whole page does not matter: its `catch` sees the array as it was.
 
+**Callbacks.** The code is `internal/taint/callback.go`. PHP calls a function on behalf of the code in `array_map('trim', $list)`. Before the analysis, such a call is replaced by the ones that PHP makes, so the summaries, the rules and the checks apply as in any other call:
+
+```text
+t1 = array()
+t2 = iter key($list)
+t3 = iter value($list)
+t4 = call trim(t3)
+t1[t2] = t4
+```
+
+| Function | What it becomes |
+| --- | --- |
+| `array_map` | A new array with what the callback returns. The keys stay when there is one array. |
+| `array_walk`, `array_walk_recursive` | A call with the value and the key. The array is rewritten when the callback takes the value by reference. |
+| `array_filter` | A call with each element. If the callback is a check, what is left passed it. |
+| `array_reduce` | Two calls, the second one with the result of the first. |
+| `usort`, `uasort`, `uksort`, `array_find`, `array_any`, `array_all` | A call with the elements, or with the keys, next to the original. |
+| `preg_replace_callback` | A call with the matches. The result has the text and what the callback returns. |
+| `call_user_func`, `call_user_func_array`, `register_shutdown_function` | The call itself. |
+
+The callback may be a name (`'trim'`, `'Text::clean'`), an array (`[$this, 'clean']`), a closure, an arrow function, `clean(...)`, or a variable that is assigned one of those once. With any other value the call stays as it was, and the entries of the rules for that function apply.
+
 **The type of the response.** The code is `internal/taint/response.go`. What is printed after `header('Content-Type: application/json')` is not run as HTML, so the sinks of the kind `html` are not reported there. The types that count are JSON, plain text, CSV, calendars and contacts, PDF, archives and office files, images that are not SVG, audio, video and fonts. XML and SVG do not count, because a script in them runs.
 
-It is kept like a [guard](#validation-guards), so it must hold on every path that reaches the `echo`. The summary of a function says whether it always leaves such a type, and whether it may set another one, in which case what it prints is reported as usual. The type is forgotten after a `header()` whose text is not known, after `header_remove()` and after an `include`. Two limits follow. A type set by the script that includes a file is not seen inside that file. And a callback name printed in a JSONP response is not reported: it is not an injection of HTML, although it can help to get around a content security policy.
+It is kept like a [guard](#validation-guards), so it must hold on every path that reaches the `echo`. The summary of a function says whether it always leaves such a type, and whether it may set another one, in which case what it prints is reported as usual. The type is forgotten after a `header()` whose text is not known, after `header_remove()` and after an `include`. One output is reported in spite of its type: a value followed by a parenthesis, as in `echo $callback . '(' . $json . ')'`. Another page loads that response as a script, and the value chooses what runs. A type set by the script that includes a file is not seen inside that file.
 
 **Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`). `(array) $x` keeps the elements and the keys of an array apart.
 
@@ -1305,8 +1327,8 @@ callee.php:4:3: Untrusted data from `$_POST["m"]` reaches `echo` [php/reflected-
 * **Quoting context is read only where a string is built.** `.`, `.=` and interpolation place an escaped value; `sprintf`, `vsprintf`, `str_replace` and `strtr` do not. The other limits are in [Quoting context](#quoting-context).
 * **`+` on arrays is clean.** Binary operators give clean data, although `+` joins arrays.
 * **No aliasing.** `$b =& $a` is a copy at that point. A later write through one name is not seen through the other. Assigning an object copies its cell.
-* **Two levels of fields.** `$a['x']['y']['z']` and `$a['x']['y']['w']` are one field ([Abstract values](#abstract-values)).
-* **Callbacks.** A closure passed to `array_map` or `usort`, or stored in an array or a property, is not called by the analysis: only a variable that holds one closure is followed. Data a closure captures that depends on the parameters of the creating function is dropped.
+* **Three levels of fields.** `$a['w']['x']['y']['z']` and `$a['w']['x']['y']['t']` are one field ([Abstract values](#abstract-values)).
+* **Callbacks that are not named in the code.** A closure kept in an array or a property, or received as a parameter, is not followed ([Callbacks](#calls-and-summaries)), and neither is one given to a method of a library, such as `$collection->map()`. Data a closure captures that depends on the parameters of the creating function is dropped.
 **The session.** `$_SESSION` outlives the request: one script keeps a value in it and another script, run by a later request, reads it. The analysis has a store for it, with one entry for each element and one for the variable as a whole. Request data written to `$_SESSION['k']`, in any function of any file, goes to the entry `k`. A read of `$_SESSION['k']` sees what the code before it wrote in the same function, joined with the entry `k` of the store; a read with a key that is not written in the code sees every entry. The trace goes from the source in the script that kept the value to the sink in the script that read it.
 
 ```php

@@ -83,6 +83,7 @@ type analysis struct {
 
 	refine    map[int][]refinement // what the branch at the end of a block says, by block
 	guardKeys map[string][]string  // the guards there may be about each variable
+	filters   map[int]*ir.Instr    // the callbacks of array_filter, by the temporary with their answer
 }
 
 // newAnalysis prepares the analysis of a unit.
@@ -1103,7 +1104,11 @@ func (a *analysis) construct(e *env, in *ir.Instr) {
 	case "clone":
 		a.setDst(e, in, a.readAll(e, in.Args, in.Span))
 	default: // echo, print, exit, eval, shell_exec
-		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", a.inert(e))
+		skip := a.inert(e)
+		if skip != 0 && a.namesFunction(in) {
+			skip = 0
+		}
+		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", skip)
 		a.setDst(e, in, nil)
 	}
 }
@@ -1609,7 +1614,7 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 		case PosReceiver:
 			from = recv
 		}
-		from = from.without(fl.Removes).escape(fl.Quoted)
+		from = from.without(fl.Removes | a.filtered(in)).escape(fl.Quoted)
 		if !keepsColumns(k, in) {
 			from = from.loosen()
 		}

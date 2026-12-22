@@ -384,6 +384,12 @@ propagators:
     function: stripslashes
     from: arg[0]
 
+  # The text around the matches. When the callback is known, the analysis
+  # follows what it returns instead of this entry.
+  - id: php.preg-replace-callback
+    function: preg_replace_callback
+    from: arg[2]
+
   # Arrays: the elements come from one argument.
   - id: php.array-slice
     function: array_slice

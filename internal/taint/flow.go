@@ -73,18 +73,26 @@ type summary struct {
 	// answers says, for each parameter, what a return tells about it. It is
 	// nil when the function was never seen to return.
 	answers []answer
+
+	// inert is set when the response always has a type that is not read as
+	// HTML once the function returns. resets is set when the function may
+	// give it another type at some point, so that what it prints counts
+	// whatever type the caller had set.
+	inert, resets bool
 }
 
 // equal reports whether two summaries tell callers the same thing. Traces
 // are not compared: they explain a flow, they do not change it.
 func (s *summary) equal(o *summary) bool {
-	return slices.Equal(s.moves, o.moves) && slices.Equal(s.answers, o.answers) &&
+	return slices.Equal(s.moves, o.moves) && slices.Equal(s.answers, o.answers) && s.inert == o.inert && s.resets == o.resets &&
 		slices.EqualFunc(s.gifts, o.gifts, func(a, b gift) bool { return a.to == b.to && sameTaint(a.f, b.f) }) &&
 		slices.EqualFunc(s.drains, o.drains, func(a, b drain) bool { return a.from == b.from && sameSinks(a.sinks, b.sinks) })
 }
 
 // draft is a summary being built.
 type draft struct {
+	inert, resets, returned bool
+
 	moves  map[[2]slot]*move
 	gifts  map[slot]fact
 	drains map[slot][]sinkReach
@@ -121,7 +129,7 @@ func (d *draft) finish(coarse bool) *summary {
 	if coarse {
 		d.coarsen()
 	}
-	s := &summary{}
+	s := &summary{inert: d.inert, resets: d.resets}
 	for _, m := range d.moves {
 		s.moves = append(s.moves, *m)
 	}
@@ -444,7 +452,11 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		if c.foreign && d.from.value == theObject {
 			f = a.writtenTo(e, c.on, d.from.field)
 		}
-		a.through(c.in.Span, f, a.elsewhere(c.in, d.sinks), c.desc, &out.reached)
+		inert := a.inert(e)
+		if t.sum.resets {
+			inert = 0
+		}
+		a.through(c.in.Span, f, a.elsewhere(c.in, d.sinks), c.desc, &out.reached, inert)
 	}
 
 	if c.in.Call.Kind == ir.CallNew { // the object the constructor filled

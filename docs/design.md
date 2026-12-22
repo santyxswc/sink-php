@@ -1112,6 +1112,22 @@ foreach ($ids as $k => $id) {
 
 A write under a computed key only adds to an array, so the loop is recognized by its shape: every path through the body writes or unsets the current element, nothing else changes the array or the key, and there is no `break`. The elements written are then gathered in a new array that replaces the old one where the loop ends. `foreach ($ids as &$id)` is handled the same way.
 
+A loop may also remove what does not pass a check and leave the rest:
+
+```php
+foreach ($ids as $k => $id) {
+    if (!Uuid::isValid($id)) {
+        unset($ids[$k]);
+    }
+}
+```
+
+On the ways through the body that leave the element as it was, the copy in `$id` goes to the new array, with what the check said about it. This needs `$id` to be still the element: a body that assigns it, or passes it by reference, is not read this way. Only the blocks that come back to the head of the loop count, so a `try` around the whole page does not matter: its `catch` sees the array as it was.
+
+**The type of the response.** The code is `internal/taint/response.go`. What is printed after `header('Content-Type: application/json')` is not run as HTML, so the sinks of the kind `html` are not reported there. The types that count are JSON, plain text, CSV, calendars and contacts, PDF, archives and office files, images that are not SVG, audio, video and fonts. XML and SVG do not count, because a script in them runs.
+
+It is kept like a [guard](#validation-guards), so it must hold on every path that reaches the `echo`. The summary of a function says whether it always leaves such a type, and whether it may set another one, in which case what it prints is reported as usual. The type is forgotten after a `header()` whose text is not known, after `header_remove()` and after an `include`. Two limits follow. A type set by the script that includes a file is not seen inside that file. And a callback name printed in a JSONP response is not reported: it is not an injection of HTML, although it can help to get around a content security policy.
+
 **Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`). `(array) $x` keeps the elements and the keys of an array apart.
 
 A guess is weak for the methods that the database classes of PHP have too, such as `fetch()`: `$rows->fetch()` is more likely a read of a result than the one method `fetch()` of the program. For those names (`driverMethods` in `internal/taint/object.go`) the taint of the object as a whole, which is where the rows of a query are, does not reach the sinks of the guessed method. A property that was stored by name still does. For the same reason such a guess does not move the taint of the rows into the properties of the object.

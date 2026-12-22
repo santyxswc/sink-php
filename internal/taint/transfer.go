@@ -1539,6 +1539,13 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 		return a.eng.prog.isSubtype(class, m.Class)
 	}
 	a.checkSinks(in, k, match, args, "`"+desc+"`", skip)
+	for _, s := range a.eng.sinks[k] {
+		if s.Rows && match(&s.Matcher) {
+			matched = true
+			out = recv.step(a.path, in.Span, "returned by `"+desc+"`")
+			break
+		}
+	}
 
 	for _, s := range a.eng.sourceCalls[k] {
 		if !match(&s.Matcher) {

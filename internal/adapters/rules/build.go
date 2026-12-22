@@ -387,6 +387,13 @@ func (b *builder) sink(path string, n *yaml.Node) {
 		}
 		s.Unless = i + 1
 	}
+	if r.Result.Kind != 0 {
+		if r.Result.Value != "rows" {
+			b.fail(nodeError(path, &r.Result, "result is \"rows\" or absent, found %q", r.Result.Value))
+			return
+		}
+		s.Rows = true
+	}
 	if r.Param.Kind != 0 {
 		p, err := name(path, &r.Param, "param")
 		if err == nil && !identPattern.MatchString(p) {

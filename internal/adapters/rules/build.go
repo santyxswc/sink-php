@@ -379,6 +379,14 @@ func (b *builder) sink(path string, n *yaml.Node) {
 		return
 	}
 	s := taint.Sink{ID: id, Matcher: m, Arg: arg}
+	if r.UnlessTrue.Kind != 0 {
+		i, err := argIndex(path, n, &r.UnlessTrue, "unless-true")
+		if err != nil {
+			b.fail(err)
+			return
+		}
+		s.Unless = i + 1
+	}
 	if r.Param.Kind != 0 {
 		p, err := name(path, &r.Param, "param")
 		if err == nil && !identPattern.MatchString(p) {

@@ -31,6 +31,7 @@ sinks:
     function: print_r
     arg: 0
     kind: html
+    unless-true: 1
 
 sanitizers:
   # HTML escaping. Flags and encoding are not considered (ADR 0003): a call

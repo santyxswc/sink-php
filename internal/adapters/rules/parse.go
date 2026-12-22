@@ -126,6 +126,7 @@ type rawSink struct {
 	Arg        yaml.Node `yaml:"arg"`
 	Param      yaml.Node `yaml:"param"`
 	Kind       yaml.Node `yaml:"kind"`
+	UnlessTrue yaml.Node `yaml:"unless-true"`
 	rawMatcher `yaml:",inline"`
 }
 

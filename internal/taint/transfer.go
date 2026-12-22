@@ -1078,6 +1078,9 @@ func (a *analysis) checkSinks(in *ir.Instr, k matchKey, match func(*Matcher) boo
 		if s.Kind&skip != 0 || (match != nil && !match(&s.Matcher)) {
 			continue
 		}
+		if s.Unless > 0 && a.isTrue(in, s.Unless-1) {
+			continue
+		}
 		var indexes []int
 		if s.Arg.Kind == PosAllArgs {
 			for j := range args {
@@ -1090,6 +1093,17 @@ func (a *analysis) checkSinks(in *ir.Instr, k matchKey, match func(*Matcher) boo
 			a.hit(in.Span, args[j], s.Kind, desc)
 		}
 	}
+}
+
+// isTrue reports whether an argument of a call is the literal true, or a
+// parameter that holds it in the variant being analyzed.
+func (a *analysis) isTrue(in *ir.Instr, index int) bool {
+	for _, j := range argsAt(in, index, "return") {
+		if c, ok := a.constantOf(in.Args[j]); ok && c.Kind == ir.ConstBool && strings.EqualFold(c.Text, "true") {
+			return true
+		}
+	}
+	return false
 }
 
 // hit records that a value reaches a sink of one kind in this function.
@@ -1294,15 +1308,15 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 	var result fact
 	var built cell // the object, for "new"
 	var reached Kinds
+	guessed := len(targets) > 0 && class == "" && c.Kind == ir.CallMethod
 	for _, t := range targets {
-		out, object := a.apply(e, in, t, args, recv, recvValue, class, desc, &reached)
+		out, object := a.apply(e, in, t, args, recv, recvValue, class, desc, guessed && driverMethods[k.name], &reached)
 		result = join(result, out)
 		built, _ = joinCells(built, object)
 	}
 
 	// The model applies when the program does not declare the callee, and
 	// also when the callee was only guessed from a method name.
-	guessed := len(targets) > 0 && class == "" && c.Kind == ir.CallMethod
 	if len(targets) == 0 || guessed {
 		modelled, matched := a.model(e, in, k, class, args, recv, recvValue, desc, reached)
 		result = join(result, modelled)
@@ -1347,7 +1361,7 @@ func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
 // apply uses the summary of one function of the program for a call to it,
 // and returns the taint of the value of the call. For a constructor it
 // returns the object instead.
-func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, class, desc string, reached *Kinds) (out fact, object cell) {
+func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, class, desc string, foreign bool, reached *Kinds) (out fact, object cell) {
 	t = a.variant(t, in)
 	if t.dependents == nil {
 		t.dependents = map[*unit]struct{}{}
@@ -1383,7 +1397,11 @@ func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, 
 			out = join(out, keep(f, s.object.toReturn[prop]).step(a.path, in.Span, returned))
 		}
 		for _, prop := range sortedKeys(s.object.sinks) {
-			a.through(in.Span, a.propertyFact(e, recvValue, recv, prop, in.Span), s.object.sinks[prop], desc, reached)
+			f := a.propertyFact(e, recvValue, recv, prop, in.Span)
+			if foreign {
+				f = a.writtenTo(e, recvValue, prop)
+			}
+			a.through(in.Span, f, s.object.sinks[prop], desc, reached)
 		}
 		for _, from := range sortedKeys(s.object.between) {
 			f := a.propertyFact(e, recvValue, recv, from, in.Span)

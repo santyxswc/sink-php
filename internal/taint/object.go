@@ -250,6 +250,37 @@ func (a *analysis) propertyFact(e *env, recv ir.Value, flat fact, prop string, s
 	return a.guarded(e, p, a.readRaw(e, q, span))
 }
 
+// driverMethods are methods that the database classes of PHP have too. When
+// the class of an object is not known, a call to one of them is more likely
+// a read of a result than the method of the program with that name.
+var driverMethods = map[string]bool{
+	"fetch": true, "fetchall": true, "fetchcolumn": true, "fetchobject": true, "fetcharray": true,
+	"fetch_all": true, "fetch_array": true, "fetch_assoc": true, "fetch_column": true, "fetch_object": true, "fetch_row": true,
+	"rowcount": true, "columncount": true, "closecursor": true,
+}
+
+// writtenTo returns what was stored in one property of an object by name,
+// without the taint of the object as a whole. Rows read from a table taint
+// a result as a whole; they are not in the properties of the class whose
+// method was guessed.
+func (a *analysis) writtenTo(e *env, recv ir.Value, prop string) fact {
+	p, ok := recv.(ir.Place)
+	if !ok || prop == wholeObject || a.source(p) != nil {
+		return nil
+	}
+	name, _ := fieldPath(property(p, prop).Path)
+	if name == "" {
+		return nil
+	}
+	var out fact
+	for _, ff := range a.cellOf(e, p).fields {
+		if within(ff.name, name) {
+			out = join(out, ff.f)
+		}
+	}
+	return out
+}
+
 // writeProperty adds taint to a property of the receiver of a call.
 func (a *analysis) writeProperty(e *env, recv ir.Value, prop string, f fact) {
 	if p, ok := recv.(ir.Place); ok && prop != wholeObject && a.source(p) == nil {

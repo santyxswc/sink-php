@@ -899,3 +899,24 @@ func TestConstantArguments(t *testing.T) {
 		{"a source inside the function", "function f($raw = false) {\nif ($raw) { echo $_GET['a']; }\n}\nf();", []string{at(3, xss)}},
 	})
 }
+
+func TestGuessedMethodsOfResults(t *testing.T) {
+	debug := "class Debug {\nfunction __construct($sql) { $this->sql = $sql; }\nfunction fetch() { mysqli_query($this->db, $this->sql); }\nfunction dump() { mysqli_query($this->db, $this->sql); }\n}\n"
+	run(t, []testCase{
+		{"rows are not the object", debug + "function f($db) {\n$r = $db->query($_COOKIE['q']);\n}\nfunction g($rows) { $rows->fetch(); }\ng($_GET['a']);", []string{at(8, sqli)}},
+		{"a method no driver has", debug + "function g($o) { $o->dump(); }\ng($_GET['a']);", []string{at(5, sqli)}},
+		{"a property that was set", debug + "function g($o) { $o->sql = $_GET['a']; $o->fetch(); }", []string{at(4, sqli)}},
+		{"a known class", debug + "$d = new Debug($_GET['a']);\n$d->fetch();", []string{at(4, sqli)}},
+	})
+}
+
+func TestTextReturnedOrPrinted(t *testing.T) {
+	run(t, []testCase{
+		{"print_r prints", `print_r($_GET['a']);`, []string{at(2, xss)}},
+		{"print_r returns", `$x = print_r($_GET['a'], true);`, nil},
+		{"print_r by name", `$x = print_r($_GET['a'], return: true);`, nil},
+		{"what it returned, printed", "$x = print_r($_GET['a'], true);\necho $x;", []string{at(3, xss)}},
+		{"not known", `print_r($_GET['a'], $r);`, []string{at(2, xss)}},
+		{"a status", `echo imagepng($_GET['a']);`, nil},
+	})
+}

@@ -8,6 +8,10 @@ El nombre viene del análisis de taint: un *sink* (sumidero) es la función peli
 
 > **Estado: pre-1.0.** Hoy sigue datos no confiables entre funciones, métodos y archivos, entiende Laravel y Blade, reporta siete tipos de falla con su traza completa y se integra a CI con SARIF y una GitHub Action. Las reglas y la salida todavía pueden cambiar antes de la 1.0.
 
+![sink-php reporta un XSS almacenado que cruza dos archivos y una tabla, y no reporta nada cuando la salida se escapa](docs/demo/demo.gif)
+
+Un XSS almacenado que cruza dos archivos y una tabla de la base de datos, con su traza, y el escaneo después del arreglo. [Cómo funciona y qué salió mal en el camino](docs/writeup.es.md).
+
 ## Pruébalo
 
 Para compilar necesitas Go y un compilador de C, porque el parser se enlaza con cgo.
@@ -220,15 +224,19 @@ Hecho:
 - Evaluación sobre DVWA.
 - Contexto de comillas en SQL para las funciones de escape.
 - Benchmark contra Psalm y Semgrep CE sobre DVWA y sobre las reproducciones de CVE.
+- Flujos de segundo orden por la sesión y por las tablas de la base de datos.
+- Releases con checksums, lista de materiales y atestaciones firmadas.
 
 Siguiente:
 
 - Benchmark contra Psalm y Semgrep CE sobre el código publicado de los proyectos de las CVE.
 - Flujos de segundo orden por sentencias preparadas y constructores de consultas.
-- Releases firmados y la 1.0.
+- Revisión de los hallazgos en proyectos reales grandes.
+- La 1.0.
 
 ## Documentación
 
+- [docs/writeup.es.md](docs/writeup.es.md): cómo funciona la herramienta, en una sola lectura, con los errores del camino.
 - [docs/design.md](docs/design.md): la IR y el análisis de taint.
 - [docs/evaluation.md](docs/evaluation.md): resultados sobre DVWA y la comparación con Psalm y Semgrep.
 - [bench/README.md](bench/README.md): el benchmark de comparación, cómo ejecutarlo y cómo puntúa.

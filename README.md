@@ -8,6 +8,10 @@ The name comes from taint analysis: a *sink* is the dangerous function that untr
 
 > **Status: pre-1.0.** Today it follows untrusted data across functions, methods and files, understands Laravel and Blade, reports seven kinds of flaw with a full trace, and fits into CI through SARIF and a GitHub Action. Rules and output may still change before 1.0.
 
+![sink-php reports a stored XSS that crosses two files and a table, and reports nothing once the output is escaped](docs/demo/demo.gif)
+
+A stored XSS that crosses two files and a database table, with its trace, and the scan after the fix. [How it works and what went wrong on the way](docs/writeup.md).
+
 ## Try it
 
 Building needs Go and a C compiler, because the parser is linked through cgo.
@@ -220,15 +224,19 @@ Done:
 - Evaluation on DVWA.
 - SQL quoting context for escaping functions.
 - Benchmark against Psalm and Semgrep CE on DVWA and on the CVE reproductions.
+- Second-order flows through the session and through database tables.
+- Releases with checksums, a bill of materials and signed attestations.
 
 Next:
 
 - Benchmark against Psalm and Semgrep CE on the released source of the CVE projects.
 - Second-order flows through prepared statements and query builders.
-- Signed releases and 1.0.
+- Review of the findings on large real projects.
+- 1.0.
 
 ## Documentation
 
+- [docs/writeup.md](docs/writeup.md): how the tool works, in one read, with the mistakes made on the way.
 - [docs/design.md](docs/design.md): the IR and the taint analysis.
 - [docs/evaluation.md](docs/evaluation.md): results on DVWA and the comparison with Psalm and Semgrep.
 - [bench/README.md](bench/README.md): the comparison benchmark, how to run it and how it scores.

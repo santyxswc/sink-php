@@ -492,7 +492,7 @@ database tables and the messages of failed queries.
   bad token of the query in it. This benchmark showed them first: Psalm
   reported them and `sink-php` did not. The model was added afterwards
   ([Exceptions carry no taint, with one exception](design.md#what-the-analysis-does-not-do)). The
-  other 82 findings and their verdicts are the same.
+  other 91 findings and their verdicts are the same.
 
 ## Comparison with Psalm and Semgrep
 

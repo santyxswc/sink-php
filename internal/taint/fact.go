@@ -95,17 +95,6 @@ const maxItemsPerLabel = 8
 // operation returns a new one.
 type fact []item
 
-// kindsOf returns the union of the kinds of the items with a label.
-func (f fact) kindsOf(label int) Kinds {
-	var k Kinds
-	for _, it := range f {
-		if it.label == label {
-			k |= it.kinds
-		}
-	}
-	return k
-}
-
 // count returns how many items have a label.
 func (f fact) count(label int) int {
 	n := 0
@@ -192,7 +181,7 @@ func union(a, b fact) (fact, bool) {
 // the same or either is read under any name, and otherwise, when there is no
 // room for more origins, the first that is read under any name.
 func (f fact) place(in item) int {
-	any, first, n := -1, -1, 0
+	free, first, n := -1, -1, 0
 	for i, have := range f {
 		if have.label != in.label {
 			continue
@@ -200,23 +189,23 @@ func (f fact) place(in item) int {
 		if have.from == in.from {
 			return i
 		}
-		free := have.from.column == anyColumn(in.label)
-		if have.from.same(in.from) && (free || in.from.column == anyColumn(in.label)) {
+		shared := have.from.column == anyColumn(in.label)
+		if have.from.same(in.from) && (shared || in.from.column == anyColumn(in.label)) {
 			return i
 		}
 		if first < 0 {
 			first = i
 		}
-		if free && any < 0 {
-			any = i
+		if shared && free < 0 {
+			free = i
 		}
 		n++
 	}
 	switch {
 	case n < maxItemsPerLabel:
 		return -1
-	case any >= 0:
-		return any
+	case free >= 0:
+		return free
 	default:
 		return first
 	}

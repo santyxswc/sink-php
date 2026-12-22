@@ -1129,7 +1129,15 @@ One summary for both calls would say that `$v` comes back as it was. When a call
 
 The parameters that get this treatment are the ones whose value decides a branch or names a function, a variable or a type, directly or through what is computed from them, and the ones with a literal default that the function passes on, as in a wrapper. If only the type of a parameter is tested (`is_int($v)`), only its type tells the calls apart: the many texts a function like `quote()` is called with are one case.
 
-A function has at most 16 such summaries; later calls use the general one. They only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
+A constant that stands for a number is known by its value (`internal/taint/number.go`): the ones that the program defines once with `define()`, and the `FILTER_*` of PHP. So `$filter == FILTER_VALIDATE_INT` is decided when the call gives another filter, or leaves the default.
+
+A function has at most 32 such summaries, or 256 when the constants name elements of an array; later calls use the general one. Usually they only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
+
+The general analysis is left out when every call of the function goes to one of those summaries. It would add what no call does: `function save($key = 'last') { $_SESSION[$key] = $_GET['v']; }` would write to every element of the session. Then the findings and the stores come from the summaries. A function keeps its general analysis when a call may be hidden: its name is a text somewhere in the program, a method of that name is called on an object that is not known, or its class calls `$this->$name()` with enough arguments. A branch that no call takes is not reported.
+
+**Output buffers.** The code is `internal/taint/buffer.go`. Between `ob_start()` and `ob_get_clean()`, `echo` and `print` do not reach the page. Before the analysis, they are rewritten to add to a variable, which `ob_get_contents()`, `ob_get_clean()` and `ob_get_flush()` return and `ob_end_flush()` prints. The function is left as it is when a path ends with the buffer open, since PHP prints it then, when the number of open buffers depends on the path, or when `ob_start()` gets a callback. What other functions print meanwhile is still reported.
+
+**Catches that nothing reaches.** The code is `internal/taint/catch.go`. The functions of PHP that work on text throw no `Exception`, only an `Error`. A `catch (Exception $e)` around nothing else is dropped, so that `try { return htmlspecialchars($v); } catch (Exception $e) { return $v; }` always escapes.
 
 **Binding arguments to parameters.** A named argument goes to the parameter of that name. A positional argument goes to the parameter at its position, or to the variadic parameter if it is past the last one. An unpacked argument may fill every parameter from its position on.
 
@@ -1137,7 +1145,7 @@ A function has at most 16 such summaries; later calls use the general one. They 
 
 | Call | Targets |
 | --- | --- |
-| `f()` | Functions of the program with that name. In a namespace the namespaced candidate comes first, then the global one. If several files declare the name, those of the calling file win. |
+| `f()` | Functions of the program with that name. In a namespace the namespaced candidate comes first, then the global one. If several files declare the name, those of the calling file win, and code outside the tests does not call the ones in `tests/`, `test/` or `*Test.php`. |
 | `C::m()`, `new C`, receiver of known class | The method of the class or, failing that, the nearest inherited one. |
 | `$f()`, where `$f` is a variable that is only ever assigned one closure of the function, or the temporary that creates it | That closure. |
 | receiver whose class is an interface, an abstract class without the method, or a class that the program does not declare | The methods with that name of the classes of the program that inherit from it, if there are at most 3. The callee is guessed. |
@@ -1428,7 +1436,9 @@ use.php:6:1: Untrusted data from `$_POST["id"]` reaches `mysqli_query()` [php/sq
       3. use.php:6  reaches `mysqli_query()`
 ```
 
-The store only grows, and the units that read it are analyzed again when it does. Unlike a variable, it has no bound on the elements it tells apart: an application keeps many values in its session, and one of them must not taint the rest. Its limits:
+The store only grows, and the units that read it are analyzed again when it does. Unlike a variable, it has no bound on the elements it tells apart: an application keeps many values in its session, and one of them must not taint the rest. When a key is put together and its start is known, as in `$_SESSION['page_' . $id]` or `sprintf('page_%d', $id)`, the entry is kept under that start. It is read by the keys that start so and by the ones that are not known, and not by `$_SESSION['user']`.
+
+Its limits:
 
 * Only data whose source is known where it is written is kept. A function that stores one of its parameters, `function remember($v) { $_SESSION['v'] = $v; }`, keeps nothing, whatever its callers pass.
 * The order of requests is not known. A value kept by a script that can only run after the one that reads it is reported all the same, and `unset($_SESSION['k'])` in another script removes nothing.

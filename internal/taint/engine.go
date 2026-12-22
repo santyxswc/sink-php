@@ -10,6 +10,7 @@ package taint
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -259,6 +260,7 @@ type outcome struct {
 func (eng *Engine) run() {
 	eng.stats.Functions = len(eng.prog.units)
 	eng.resolve()
+	eng.findCovered()
 	eng.findDeadEnds()
 	eng.order.build(eng.prog)
 	eng.liftSources()
@@ -347,7 +349,7 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 
 	changed := !a.sum.equal(u.sum)
 	u.sum = a.sum
-	if u.base != nil {
+	if u.base != nil && !u.base.covered {
 		// What a variant hands to other code, the function analyzed for
 		// any argument hands over too. Only its summary counts.
 		if changed {
@@ -458,7 +460,7 @@ func (k *kept) read(name string, known bool) fact {
 			switch {
 			case n == name:
 				out = join(out, k.fields[n])
-			case within(n, name):
+			case within(n, name), startsAlike(n, name):
 				out = join(out, k.fields[n].loosen())
 			}
 		}
@@ -469,6 +471,31 @@ func (k *kept) read(name string, known bool) fact {
 		out = join(out, k.fields[n].loosen())
 	}
 	return out
+}
+
+// startsAlike reports whether two elements, of which one is known by what its
+// key starts with, may be the same one or one inside the other.
+func startsAlike(a, b string) bool {
+	if !strings.Contains(a, startOnly) && !strings.Contains(b, startOnly) {
+		return false
+	}
+	for {
+		x, moreA, goesOnA := strings.Cut(a, nested)
+		y, moreB, goesOnB := strings.Cut(b, nested)
+		p, startA := strings.CutSuffix(x, startOnly)
+		q, startB := strings.CutSuffix(y, startOnly)
+		switch {
+		case !startA && !startB && x != y,
+			startA && !startB && !strings.HasPrefix(y, p),
+			startB && !startA && !strings.HasPrefix(x, q),
+			startA && startB && !strings.HasPrefix(p, q) && !strings.HasPrefix(q, p):
+			return false
+		}
+		if !goesOnA || !goesOnB {
+			return true
+		}
+		a, b = moreA, moreB
+	}
 }
 
 // inside returns what is kept at a name and in it, and only there.

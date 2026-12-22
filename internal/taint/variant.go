@@ -8,6 +8,7 @@
 package taint
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -286,7 +287,11 @@ func (a *analysis) given(t *unit, given map[int]ir.Value, names bool) request {
 		var k known
 		ok := false
 		if v, has := given[i]; has {
-			k, ok = a.literal(v)
+			if k, ok = a.literal(v); s.keyOnly && (!ok || k.detail == starting) {
+				if start := a.keyStart(v); start != "" {
+					k, ok = known{detail: starting, c: ir.Str(start)}, true
+				}
+			}
 		} else if p.Default != nil {
 			k, ok = knownConst(*p.Default)
 		}
@@ -338,4 +343,141 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 		t.named++
 	}
 	return v
+}
+
+// findCovered marks the functions that are only called with arguments that
+// they are analyzed for. Analyzing them for any argument as well would add
+// what no call does: function save($key = 'filter') { $_SESSION[$key] = ...; }
+// would write to every element of the session.
+//
+// A function that may be called in a way that is not seen is left out: when
+// its name is in a text of the program, as the callbacks are, when it is a
+// method that is called on an object that is not known, or when it is public
+// code that nothing calls.
+func (eng *Engine) findCovered() {
+	var some []*unit
+	for _, u := range eng.prog.units {
+		if len(u.variants) > 0 && u.base == nil && u.fn.Kind != ir.FuncMain && !strings.HasPrefix(normName(methodName(u.fn)), "__") {
+			u.covered = true
+			some = append(some, u)
+		}
+	}
+	if len(some) == 0 {
+		return
+	}
+	named, dynamic, dispatchers := eng.unseen()
+	for _, u := range some {
+		name := normName(methodName(u.fn))
+		if u.fn.Kind != ir.FuncMethod {
+			name = normName(u.fn.Name)
+		}
+		if named[name] || u.fn.Kind == ir.FuncMethod && dynamic[name] {
+			u.covered = false
+		}
+		if class := normName(u.fn.Class); u.fn.Kind == ir.FuncMethod && u.covered {
+			for by, given := range dispatchers {
+				if given < required(u.fn) {
+					continue
+				}
+				if by == class || slices.Contains(eng.prog.ancestorsOf(by), class) || slices.Contains(eng.prog.ancestorsOf(class), by) {
+					u.covered = false
+				}
+			}
+		}
+	}
+	// A call from a function that is analyzed for any argument may give any
+	// argument too.
+	for more := true; more; {
+		more = false
+		for _, u := range eng.prog.units {
+			if u.covered {
+				continue
+			}
+			for _, found := range u.callees {
+				for _, t := range found {
+					if t.covered {
+						t.covered, more = false, true
+					}
+				}
+			}
+		}
+	}
+}
+
+// required returns how many arguments a function cannot be called without.
+func required(fn *ir.Function) int {
+	n := 0
+	for i, p := range fn.Params {
+		if !p.Optional && !p.Variadic {
+			n = i + 1
+		}
+	}
+	return n
+}
+
+// unseen returns the names, of functions and methods, that some text of the
+// program has, and those of the methods that are called on objects whose
+// methods are not known. The dispatchers are the classes with code that calls
+// a method whose name is computed, as $this->$action() does, with the number of
+// arguments that they give at most.
+func (eng *Engine) unseen() (named, dynamic map[string]bool, dispatchers map[string]int) {
+	named, dynamic, dispatchers = map[string]bool{}, map[string]bool{}, map[string]int{}
+	note := func(values []ir.Value) {
+		for _, v := range values {
+			if c, ok := v.(ir.Const); ok && c.Kind == ir.ConstString {
+				text := normName(c.Text)
+				if i := strings.LastIndex(text, "::"); i >= 0 {
+					text = text[i+2:]
+				}
+				named[text] = true
+			}
+		}
+	}
+	for _, u := range eng.prog.units {
+		for _, blk := range u.source.Blocks {
+			for i := range blk.Instrs {
+				in := &blk.Instrs[i]
+				note(in.Args)
+				if in.Op == ir.OpCall && in.Call.Kind != ir.CallFunction && len(u.callees[in]) == 0 {
+					if in.Call.Name == "" {
+						if in.Call.Kind == ir.CallNew || in.Call.Kind == ir.CallDynamic {
+							continue
+						}
+						given := len(in.Args)
+						if slices.ContainsFunc(in.Call.ArgInfo, func(arg ir.ArgInfo) bool { return arg.Spread }) {
+							given = math.MaxInt
+						}
+						class := normName(u.source.Class)
+						dispatchers[class] = max(dispatchers[class], given)
+					} else {
+						dynamic[strings.ToLower(in.Call.Name)] = true
+					}
+				}
+			}
+		}
+	}
+	delete(dispatchers, "")
+	return named, dynamic, dispatchers
+}
+
+// keyStart returns the text that an argument starts with, when it is put
+// together in the call: load('page' . $id).
+func (a *analysis) keyStart(v ir.Value) string {
+	p, ok := v.(ir.Place)
+	if !ok || !p.IsTemp() || len(p.Path) > 0 {
+		return ""
+	}
+	if a.starts == nil {
+		a.starts = map[int]string{}
+		for _, blk := range a.fn.Blocks {
+			for i := range blk.Instrs {
+				if in := &blk.Instrs[i]; in.Op == ir.OpConcat && in.Dst != nil && in.Dst.IsTemp() {
+					if text, ok := constString(in.Args, 0); ok {
+						a.starts[in.Dst.ID] = text
+					}
+				}
+			}
+		}
+	}
+	return a.starts[p.ID]
 }

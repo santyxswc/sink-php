@@ -903,7 +903,8 @@ func TestConstantArguments(t *testing.T) {
 		{"a sink behind the switch", "function out($v, $print = true) {\nif ($print === true) { echo $v; }\nreturn 1;\n}\nout($_GET['a'], false);\nout($_GET['b']);", []string{at(3, xss)}},
 		{"a loose comparison of two types", "function f($v, $n = 0) {\nif ($n == '') { return $v; }\nreturn 1;\n}\necho f($_GET['a']);", []string{at(6, xss)}},
 		{"a method", "class A {\nfunction esc($v, $raw = false) { if (!$raw) { return 1; } return $v; }\n}\n$a = new A;\necho $a->esc($_GET['a']);\necho $a->esc($_GET['b'], true);", []string{at(7, xss)}},
-		{"a source inside the function", "function f($raw = false) {\nif ($raw) { echo $_GET['a']; }\n}\nf();", []string{at(3, xss)}},
+		{"a source where no call goes", "function f($raw = false) {\nif ($raw) { echo $_GET['a']; }\n}\nf();", nil},
+		{"a source where one call goes", "function f($raw = false) {\nif ($raw) { echo $_GET['a']; }\n}\nf();\nf(true);", []string{at(3, xss)}},
 	})
 }
 

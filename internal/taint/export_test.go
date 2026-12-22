@@ -21,6 +21,9 @@ func AnalyzeSettled(ctx context.Context, model *Model, files []*ir.File, workers
 	eng := newEngine(ctx, model, files, workers)
 	eng.run()
 	for _, u := range eng.prog.units {
+		if u.covered {
+			continue // it is not analyzed
+		}
 		again := newAnalysis(eng, u).run()
 		if !again.sum.equal(u.sum) {
 			return nil, eng.stats, fmt.Errorf("the summary of %s in %s was not final", u.fn.Name, u.file.Path)

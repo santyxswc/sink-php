@@ -313,6 +313,7 @@ const nested = "\x00"
 // Names of the fields that the source does not fix.
 const (
 	anyElement = "[\x01" // the element of an array under a key only known at run time
+	startOnly  = "\x03"  // after the start of a key, when the rest is only known at run time
 	anyKey     = "[\x02" // the keys of an array that are only known at run time
 )
 

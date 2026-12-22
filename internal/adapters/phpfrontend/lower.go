@@ -404,8 +404,23 @@ var scalarTypes = map[string]bool{
 }
 
 // typeClass returns the class a declared type names, resolved, or "" when
-// the type is a scalar, a union or an intersection.
+// the type is a scalar, a union or an intersection. "Foo|false" and
+// "Foo|null" name one class: the others are no object.
 func (l *lowerer) typeClass(written string) string {
+	if strings.Contains(written, "|") {
+		only := ""
+		for _, part := range strings.Split(written, "|") {
+			part = strings.TrimSpace(part)
+			if strings.EqualFold(part, "false") || strings.EqualFold(part, "null") {
+				continue
+			}
+			if only != "" {
+				return ""
+			}
+			only = part
+		}
+		written = only
+	}
 	name := strings.TrimPrefix(strings.TrimSpace(written), "?")
 	if name == "" || strings.ContainsAny(name, "|&() \t") || scalarTypes[strings.ToLower(name)] {
 		return ""

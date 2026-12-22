@@ -45,12 +45,27 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 		matters[idOf(p)] = level
 		return true
 	}
+	shared := sharedArrays(fn)
+	keys := func(v ir.Value) {
+		if p, ok := v.(ir.Place); ok && (p.Root == ir.RootClass || shared[p.Name] && p.Root == ir.RootVar) {
+			for _, acc := range p.Path {
+				need(acc.Key, byValue)
+			}
+		}
+	}
 	for _, blk := range fn.Blocks {
 		if blk.Term.Kind == ir.TermBranch {
 			need(blk.Term.Cond, byValue)
 		}
+		keys(blk.Term.Value)
 		for i := range blk.Instrs {
 			in := &blk.Instrs[i]
+			for _, v := range in.Args {
+				keys(v)
+			}
+			if in.Dst != nil {
+				keys(*in.Dst)
+			}
 			switch in.Op {
 			case ir.OpVarRead, ir.OpVarWrite:
 				if len(in.Args) > 0 && in.Name != "extract" {
@@ -98,6 +113,25 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 		}
 	}
 	return switches
+}
+
+// sharedArrays returns the variables of a function that hold more than what
+// it was given: $this, the ones it declares global and the ones of PHP that
+// are always global. Which element of them it takes is worth knowing, as in
+// function conf($key) { global $conf; return $conf[$key]; }.
+func sharedArrays(fn *ir.Function) map[string]bool {
+	out := map[string]bool{
+		"this": true, "GLOBALS": true, "_GET": true, "_POST": true, "_REQUEST": true, "_COOKIE": true, "_SERVER": true,
+		"_FILES": true, "_SESSION": true, "_ENV": true,
+	}
+	for _, blk := range fn.Blocks {
+		for i := range blk.Instrs {
+			if in := &blk.Instrs[i]; (in.Op == ir.OpGlobal || in.Op == ir.OpStatic) && in.Dst != nil {
+				out[in.Dst.Name] = true
+			}
+		}
+	}
+	return out
 }
 
 // foldable reports whether the result of an instruction may be known when its

@@ -209,7 +209,7 @@ sink-php is not sound and does not claim to be. No findings does not mean the co
 - Dynamic features are approximated: `$$x`, `eval`, reflection, dynamic calls, and includes without a constant directory.
 - References and aliasing (`&$x`) are not tracked, except for parameters passed by reference and `foreach` by reference.
 - Laravel is the only framework modeled.
-- Precision on large applications is low. In random samples of findings on two real projects, each checked in the code, none of 60 was real in v0.5.0, 3 of 60 midway to v0.6.0 and 11 of 60 (18%) after it. The findings went from 1,459 to 76 on one project and from 721 to 113 on the other; what is left is still mostly noise, [with its causes](docs/evaluation.md#large-real-projects).
+- Precision on large applications is low. In random samples of findings on two real projects, each checked in the code, none of 60 was real in v0.5.0, 3 of 60 midway to v0.6.0 and 11 of 60 (18%) after it. Those two projects were also used to improve the tool. On two others that were not, FreshRSS and Piwigo, none of 60 was real. The findings went from 1,459 to 76 on one project and from 721 to 113 on the other; what is left is still mostly noise, [with its causes](docs/evaluation.md#large-real-projects).
 
 See [docs/design.md](docs/design.md) and [docs/evaluation.md](docs/evaluation.md) for the full list.
 

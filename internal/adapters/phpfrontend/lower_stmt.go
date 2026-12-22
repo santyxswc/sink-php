@@ -203,11 +203,39 @@ func (l *lowerer) stmt(n *ts.Node) {
 			}
 		}
 
-	case "const_declaration", "empty_statement", "text", "text_interpolation", "php_tag", "php_end_tag":
+	case "const_declaration":
+		l.constants(n, "")
+
+	case "empty_statement", "text", "text_interpolation", "php_tag", "php_end_tag":
 		// Nothing to lower: no data flows through these.
 
 	default:
 		l.opaque(n)
+	}
+}
+
+// constants records what a const declaration gives a text to. A constant is a
+// text only when its value is written as one.
+func (l *lowerer) constants(n *ts.Node, prefix string) {
+	for _, el := range l.kids(n) {
+		if l.kind(&el) != "const_element" {
+			continue
+		}
+		parts := l.kids(&el)
+		if len(parts) != 2 {
+			continue
+		}
+		if kind := l.kind(&parts[1]); kind != "string" && kind != "encapsed_string" {
+			continue
+		}
+		c, ok := l.expr(&parts[1]).(ir.Const)
+		if !ok || c.Kind != ir.ConstString {
+			continue
+		}
+		if l.file.Texts == nil {
+			l.file.Texts = map[string]string{}
+		}
+		l.file.Texts[prefix+l.text(&parts[0])] = c.Text
 	}
 }
 

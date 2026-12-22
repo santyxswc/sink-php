@@ -46,7 +46,8 @@ type analysis struct {
 	slots      []slot
 	slotLabels map[slot]int
 	draft      draft
-	answered   []answer // what the returns say about each parameter
+	passedBy   []passedPlace // the elements of the parameters that every return has seen checked
+	answered   []answer      // what the returns say about each parameter
 
 	reassigned map[string]bool // variables that are assigned as a whole
 
@@ -81,9 +82,13 @@ type analysis struct {
 	views   map[int][]*unit   // temporaries that hold a rendered template, with the template files
 	written map[string]bool   // top-level code: the variables it assigns
 
-	refine    map[int][]refinement // what the branch at the end of a block says, by block
-	guardKeys map[string][]string  // the guards there may be about each variable
-	filters   map[int]*ir.Instr    // the callbacks of array_filter, by the temporary with their answer
+	refine        map[int][]refinement // what the branch at the end of a block says, by block
+	pairs         []pair               // the copies that checks may be about (see copy.go)
+	loops         map[int][]int        // the pairs of the loop that a block is the head of
+	enters        map[int][]int        // the pairs of the loops that a block leads to
+	checkedPlaces map[string]ir.Place  // the elements that guards may be about, by key
+	guardKeys     map[string][]string  // the guards there may be about each variable
+	filters       map[int]*ir.Instr    // the callbacks of array_filter, by the temporary with their answer
 }
 
 // newAnalysis prepares the analysis of a unit.
@@ -127,7 +132,9 @@ func (a *analysis) run() outcome {
 	}
 	coarse := a.u.coarse || len(a.draft.moves) > maxMoves
 	sum := a.draft.finish(coarse)
+	sum.passed = a.passedBy
 	if sum.answers = a.answered; err != nil {
+		sum.passed = nil
 		sum.answers = make([]answer, len(a.fn.Params))
 		for i := range sum.answers {
 			sum.answers[i] = answer{a.all, a.all}
@@ -729,6 +736,7 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 			} else {
 				e.set(guardPrefix+dst.String(), cell{})
 			}
+			a.forget(e, dst)
 		}
 		return
 	}
@@ -847,6 +855,12 @@ func (a *analysis) setDst(e *env, in *ir.Instr, f fact) {
 
 // instr applies one instruction to the state.
 func (a *analysis) instr(e *env, in *ir.Instr) {
+	a.execute(e, in)
+	a.noteCopy(e, in)
+}
+
+// execute stores what one instruction computes.
+func (a *analysis) execute(e *env, in *ir.Instr) {
 	switch in.Op {
 	case ir.OpAssign, ir.OpAssignRef:
 		a.assign(e, in)
@@ -1044,7 +1058,7 @@ func (a *analysis) readKeys(e *env, v ir.Value, span ir.Span) fact {
 		}
 		return a.cellOf(e, p).whole
 	}
-	return a.guarded(e, p, a.readRaw(e, property(p, anyKey), span, false))
+	return a.passing(e, p, a.readRaw(e, property(p, anyKey), span, false)) // a loop checks the elements only
 }
 
 // readElements returns the taint of the elements of an array, or of the

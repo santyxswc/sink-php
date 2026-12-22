@@ -736,6 +736,8 @@ func (l *lowerer) classDecl(n *ts.Node, kind ir.ClassKind, name string) {
 						class.Props = append(class.Props, ir.Prop{Name: p.Name, Type: p.Type, Class: p.Class})
 					}
 				}
+			case "const_declaration":
+				l.constants(&member, class.Name+"::")
 			case "property_declaration":
 				static := l.hasKid(&member, "static_modifier")
 				declared := ""

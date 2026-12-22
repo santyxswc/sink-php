@@ -831,9 +831,9 @@ pm.php:8:5: Untrusted data from `$_GET["w"]` reaches `echo` [php/reflected-xss]
 **Limits of guards.**
 
 * **A check kept in a variable is not seen.** `$ok = is_numeric($a); if ($ok)` branches on `$ok`, not on a call.
-* **A validator of the program must check the parameter itself.** One that checks a changed copy, a parameter it assigns again, an element of the parameter, or that is a method guessed from its name, teaches nothing to the caller.
+* **A validator of the program must check the parameter itself.** One that checks a changed copy or a parameter it assigns again, or that is a method guessed from its name, teaches nothing to the caller.
 * **A check on a transformed copy checks the copy**, unless the transformation is a case fold. `(int) $k === 5` says nothing about `$k`, and neither does `trim($k) == 'x'`.
-* **A value copied or derived before the check keeps its taint.** After `$copy = $b; if (strtolower($b) == 'jpg')`, `$copy` is still tainted.
+* **A value derived before the check keeps its taint.** After `$name = 'x.' . $b; if (strtolower($b) == 'jpg')`, `$name` is still tainted. A plain copy is not ([Checks on a copy](#calls-and-summaries)).
 * **`$` matches before a final line break.** `/^[a-z]+$/` accepts `"abc\n"`. The check accepts this. Use the `D` flag or `\z` where a trailing newline matters.
 * **Only paths that end are cut.** A branch that ends in `return`, `throw`, `exit`, `die`, `break` or `continue` leaves the rest of the code with the check passed. So does a call to a function that never returns: the model lists `abort` and `dd` for Laravel. A function with that name that the program declares is an ordinary call. Functions of the program that never return are found ([Calls and summaries](#calls-and-summaries)). One that is neither declared nor in the model, for instance `wp_die()` when only a plugin is scanned, is an ordinary call, so the code after `if (!is_numeric($c)) { wp_die(); }` is reached by the failing path.
 * **`match (true)` is not understood.** Its arms are compared with `===` against `true`, which pins nothing.
@@ -1119,6 +1119,16 @@ The class of a receiver is known when it is `$this`, a variable that only ever h
 **Neither text nor an array.** In `if (is_array($v)) { ... } elseif (is_string($v)) { ... } else { return $v; }`, what gets to the last branch is a number, a boolean, null or an object, and it is taken as clean. The second test must come right after the first one, with no other way in and no write to the variable. The cost: an object with tainted properties that goes through such a function is lost.
 
 **Groups of a match.** `preg_match('/^(\d+)-(.*)$/', $x, $m)` fills `$m` with one text for each group. When the pattern is a constant, the code (`internal/taint/capture.go`) reads what each group can hold: `$m[1]` is only digits and is clean, `$m[2]` and the whole match `$m[0]` keep the taint. A pattern with something the reader does not follow (named groups, references, inline options) leaves everything in `$m` tainted, as before.
+
+**Empty values.** On the ways where `empty($x)`, `!$x`, `!isset($x)` or `$x == ''` holds, `$x` is clean: `""`, `"0"`, `0`, `false`, `null` and `[]` do no harm.
+
+**Checks on a copy.** After `$v = $_GET['id']`, a check on one of them counts for the other until either is written. The state keeps, for each such pair, whether "what `$v` passes, `$_GET['id']` passes" holds. It also holds where `$_GET['id']` is not set, so `$v = null; if (isset($_GET['id'])) { $v = $_GET['id']; }` keeps it after the two ways join. The code is `internal/taint/copy.go`.
+
+**Loops that stop.** `foreach ($ids as $id) { if (!ctype_digit($id)) { exit; } }` checks every element of `$ids`. A pair of the element and the array says what the elements seen so far have passed, and it is read where the loop ends by itself; a `break` leaves by another way. Only the elements are taken as checked, not the keys, while the array stays in the same variable. A copy of the array, or what a function returns, is taken as clean as a whole.
+
+**Checks by name.** The summary of a function says which elements of its parameters every return has seen checked. With the function analyzed for each name it is given, `check('id', $_GET, '/^\d+$/')` makes `$_GET['id']` clean and no other. A function is analyzed for up to 256 names. After that, the calls are told apart by the rest of their constants only.
+
+**Patterns in constants.** A constant of the program that holds a regular expression, declared with `define()` or `const`, is written where it is used. Other constants are not: many are settings, and `define('DB', 'mysql')` must not turn the code for other databases into code that never runs. A constant with two values is not used either.
 
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 

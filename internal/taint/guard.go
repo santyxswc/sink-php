@@ -69,7 +69,17 @@ type refinement struct {
 // the places guards may be about. Most functions have none, and then reads
 // and writes skip the guard lookups altogether.
 func (a *analysis) findGuards() {
+	tested := map[cellID]bool{}
 	note := func(p ir.Place) {
+		if copyable(p) {
+			tested[idOf(p)] = true
+		}
+		if len(p.Path) > 0 {
+			if a.checkedPlaces == nil {
+				a.checkedPlaces = map[string]ir.Place{}
+			}
+			a.checkedPlaces[guardPrefix+p.String()] = p
+		}
 		if a.guardKeys == nil {
 			a.guardKeys = map[string][]string{}
 		}
@@ -97,6 +107,14 @@ func (a *analysis) findGuards() {
 			continue
 		}
 		cond, ok := blk.Term.Cond.(ir.Place)
+		if ok && !cond.IsTemp() && fixedPlace(cond) {
+			// "", "0", 0, null, false and [] do no harm.
+			if a.refine == nil {
+				a.refine = map[int][]refinement{}
+			}
+			a.refine[blk.ID] = append(a.refine[blk.ID], refinement{place: cond, kinds: a.all, span: blk.Term.Span})
+			note(cond)
+		}
 		if !ok || !cond.IsTemp() {
 			continue
 		}
@@ -116,6 +134,7 @@ func (a *analysis) findGuards() {
 			note(r.place)
 		}
 	}
+	a.findCopies(tested, note)
 }
 
 // sourceElement reports whether a place is one element of a source with a
@@ -202,6 +221,15 @@ func checked(blk *ir.Block, end int, v ir.Value) (ir.Place, bool) {
 func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement {
 	in := &blk.Instrs[def]
 	switch in.Op {
+	case ir.OpUnary, ir.OpCast, ir.OpConstruct:
+		// What is empty or not set does no harm.
+		empty := in.Op == ir.OpUnary && in.Name == "!" || in.Op == ir.OpConstruct && in.Name == "empty"
+		if !empty && (in.Op != ir.OpCast || in.Name != "bool") && (in.Op != ir.OpConstruct || in.Name != "isset") || len(in.Args) != 1 {
+			return nil
+		}
+		if p, ok := checkable(in.Args[0]); ok {
+			return []refinement{{onTrue: holds == empty, place: p, kinds: a.all, span: in.Span}}
+		}
 	case ir.OpBinary:
 		// A check compared with the outcome it is asked for.
 		if call, same := outcomeOf(blk, def); call >= 0 {
@@ -317,9 +345,11 @@ func outcomeOf(blk *ir.Block, def int) (call int, same bool) {
 func pins(c ir.Const, strict bool) bool {
 	switch c.Kind {
 	case ir.ConstString:
-		return strict || !numeric(c.Text)
+		return strict || c.Text == "" || !numeric(c.Text)
 	case ir.ConstInt, ir.ConstFloat:
 		return strict
+	case ir.ConstNull:
+		return true // only what is empty equals it
 	}
 	return false
 }
@@ -339,10 +369,11 @@ func numeric(s string) bool {
 // checked.
 func (a *analysis) Refine(block *ir.Block, succ int, out state) state {
 	checks := a.refine[block.ID]
-	if len(checks) == 0 {
+	if len(checks) == 0 && a.enters[block.ID] == nil && a.loops[block.ID] == nil {
 		return out
 	}
 	e := &env{m: out}
+	a.crossed(e, block, succ)
 	for _, r := range checks {
 		if r.onTrue != (succ == 0) {
 			continue
@@ -376,10 +407,19 @@ func (a *analysis) learn(e *env, r *refinement) {
 		if c, ok := e.m[key]; ok {
 			e.set(key, c.mapFacts(func(f fact) fact { return f.without(r.kinds) }))
 		}
-		return
+	} else {
+		key := guardPrefix + r.place.String()
+		e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
 	}
-	key := guardPrefix + r.place.String()
-	e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
+	// What holds for the whole holds for its parts, which other ways may
+	// check one by one: if (!empty($_POST)) { check($_POST['id']); }
+	whole := guardPrefix + r.place.String()
+	for _, key := range a.guardKeys[a.key(r.place)] {
+		if partOf(key, whole) {
+			e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
+		}
+	}
+	a.spread(e, r)
 }
 
 // Stops reports whether control never leaves a block the normal way.
@@ -387,6 +427,15 @@ func (a *analysis) Stops(block *ir.Block) bool { return a.u.deadEnds[block.ID] }
 
 // guarded removes from the taint read at a place the kinds a guard covers.
 func (a *analysis) guarded(e *env, p ir.Place, f fact) fact {
+	f = a.passing(e, p, f)
+	if len(f) > 0 {
+		f = f.without(a.elements(e, p))
+	}
+	return f
+}
+
+// passing is guarded without what is only known of the elements of an array.
+func (a *analysis) passing(e *env, p ir.Place, f fact) fact {
 	if len(f) == 0 || a.guardKeys == nil || !named(p) || a.guardKeys[a.key(p)] == nil {
 		return f
 	}
@@ -405,6 +454,7 @@ func (a *analysis) unguard(e *env, dst ir.Place) {
 	if a.guardKeys == nil {
 		return
 	}
+	a.forget(e, dst)
 	keys := a.guardKeys[a.key(dst)]
 	if len(keys) == 0 {
 		return
@@ -417,8 +467,10 @@ func (a *analysis) unguard(e *env, dst ir.Place) {
 		if written != "" && key != written && !partOf(key, written) && !partOf(written, key) {
 			continue
 		}
-		if _, ok := e.m[key]; ok {
-			e.set(key, cell{})
+		for _, k := range []string{key, key + elementsOf} {
+			if _, ok := e.m[k]; ok {
+				e.set(k, cell{})
+			}
 		}
 	}
 }

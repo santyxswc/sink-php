@@ -191,7 +191,7 @@ func TestFieldsAndArrays(t *testing.T) {
 		{"copy keeps fields", "$a = ['x' => $_GET['q'], 'y' => 1];\n$b = $a;\necho $b['y'];\necho $b['x'];", []string{at(5, xss)}},
 		{"destructuring", "[$a, $b] = [$_GET['q'], 'safe'];\necho $b;\necho $a;", []string{at(4, xss)}},
 		{"positional element", "$a = ['safe', $_GET['q']];\necho $a[0];\necho $a[1];", []string{at(4, xss)}},
-		{"nested path", "$a['x']['y'] = $_GET['q'];\necho $a['x']['z'];\necho $a['w'];", []string{at(3, xss)}},
+		{"nested path", "$a['x']['y'] = $_GET['q'];\necho $a['x']['z'];\necho $a['w'];\necho $a['x']['y'];\necho implode($a['x']);", []string{at(5, xss), at(6, xss)}},
 		{"static property", "Config::$title = $_GET['t'];\necho Config::$title;\necho Config::$other;", []string{at(3, xss)}},
 		{"compact", "$name = $_GET['n'];\n$id = 1;\n$data = compact('name', 'id');\necho $data['id'];\necho $data['name'];", []string{at(6, xss)}},
 	})

@@ -89,15 +89,6 @@ func (a *analysis) findGuards() {
 			if in.Dst != nil && sourceElement(a, *in.Dst) {
 				note(*in.Dst)
 			}
-			// abort(404) ends the request: what follows it in the code
-			// runs only when the check before it passed.
-			if in.Op == ir.OpCall && in.Call.Kind == ir.CallFunction && !in.Call.Partial && a.eng.noReturn[normName(in.Call.Name)] &&
-				len(a.eng.prog.function(normName(in.Call.Name), a.u.file)) == 0 {
-				if a.deadEnds == nil {
-					a.deadEnds = map[int]bool{}
-				}
-				a.deadEnds[blk.ID] = true
-			}
 		}
 		if blk.Term.Kind != ir.TermBranch || len(blk.Term.Succs) != 2 || blk.Term.Succs[0] == blk.Term.Succs[1] {
 			continue
@@ -218,6 +209,10 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 	in := &blk.Instrs[def]
 	switch in.Op {
 	case ir.OpBinary:
+		// A check compared with the outcome it is asked for.
+		if call, same := outcomeOf(blk, def); call >= 0 {
+			return a.refinements(blk, call, holds == same)
+		}
 		// A value equal to a constant of the program is that constant.
 		equal := in.Name == "==" || in.Name == "==="
 		if !equal && in.Name != "!=" && in.Name != "!==" && in.Name != "<>" {
@@ -238,12 +233,14 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 
 	case ir.OpCall:
 		c := in.Call
-		if c.Kind != ir.CallFunction || c.Partial {
+		if c.Kind != ir.CallFunction && c.Kind != ir.CallStatic || c.Partial {
 			return nil
 		}
 		var out []refinement
-		for _, g := range a.eng.guards[normName(c.Name)] {
-			if g.Arg >= len(in.Args) {
+		k, _ := a.callee(c)
+		for _, g := range a.eng.guards[k] {
+			if g.Arg >= len(in.Args) || !g.When.holds(in.Args) ||
+				c.Kind == ir.CallStatic && !a.eng.prog.isSubtype(normName(c.Class), g.Matcher.Class) {
 				continue
 			}
 			p, ok := checked(blk, def, in.Args[g.Arg])
@@ -266,6 +263,39 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 		return out
 	}
 	return nil
+}
+
+// outcomeOf recognizes the comparison of a call with true, with false or with
+// the 1 that preg_match returns. It gives the index of the call, or -1, and
+// whether the comparison holds when the call says yes.
+func outcomeOf(blk *ir.Block, def int) (call int, same bool) {
+	in := &blk.Instrs[def]
+	if len(in.Args) != 2 {
+		return -1, false
+	}
+	for i, v := range in.Args {
+		c, isConst := in.Args[1-i].(ir.Const)
+		p, isPlace := v.(ir.Place)
+		if !isConst || !isPlace || !p.IsTemp() || len(p.Path) > 0 {
+			continue
+		}
+		yes := c.Kind == ir.ConstBool && strings.EqualFold(c.Text, "true") || c.Kind == ir.ConstInt && c.Text == "1"
+		no := c.Kind == ir.ConstBool && strings.EqualFold(c.Text, "false")
+		if !yes && !no {
+			return -1, false
+		}
+		call = definition(blk, p.ID, def)
+		if call < 0 || blk.Instrs[call].Op != ir.OpCall {
+			return -1, false
+		}
+		switch in.Name {
+		case "==", "===":
+			return call, yes
+		case "!=", "!==", "<>":
+			return call, no
+		}
+	}
+	return -1, false
 }
 
 // pins reports whether being equal to a constant fixes the value. A loose
@@ -333,7 +363,7 @@ func (a *analysis) Refine(block *ir.Block, succ int, out state) state {
 }
 
 // Stops reports whether control never leaves a block the normal way.
-func (a *analysis) Stops(block *ir.Block) bool { return a.deadEnds[block.ID] }
+func (a *analysis) Stops(block *ir.Block) bool { return a.u.deadEnds[block.ID] }
 
 // guarded removes from the taint read at a place the kinds a guard covers.
 func (a *analysis) guarded(e *env, p ir.Place, f fact) fact {

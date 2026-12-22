@@ -17,20 +17,6 @@ import (
 	"github.com/santyxswc/sink-php/internal/ir"
 )
 
-// summary is what a caller needs to know about a function: how taint moves
-// through it and which of its inputs reach a sink inside it. Summaries only
-// grow from one analysis of the function to the next, which is what makes
-// the fixpoint over the whole program terminate.
-type summary struct {
-	paramToReturn []Kinds // kinds of parameter i that survive to the return value
-
-	returnSource fact // taint the function returns on its own, from a source inside it
-
-	paramSinks [][]sinkReach // sinks that parameter i reaches
-
-	object objectFlow // what a method does with $this
-}
-
 // sinkReach says that an input of a function reaches a sink inside it, or
 // inside something it calls.
 type sinkReach struct {
@@ -73,40 +59,6 @@ const maxSinksPerInput = 16
 
 // maxTraceSteps bounds the trace of a flow that goes through calls.
 const maxTraceSteps = 24
-
-// param returns the kinds of a per-parameter table, tolerating short ones.
-func param(table []Kinds, i int) Kinds {
-	if i < len(table) {
-		return table[i]
-	}
-	return 0
-}
-
-// equal reports whether two summaries tell callers the same thing. Traces
-// are not compared: they explain a flow, they do not change it.
-func (s *summary) equal(o *summary) bool {
-	if !sameTaint(s.returnSource, o.returnSource) || !s.object.equal(&o.object) {
-		return false
-	}
-	n := max(len(s.paramToReturn), len(o.paramToReturn),
-		len(s.paramSinks), len(o.paramSinks))
-	for i := range n {
-		if param(s.paramToReturn, i) != param(o.paramToReturn, i) {
-			return false
-		}
-		var a, b []sinkReach
-		if i < len(s.paramSinks) {
-			a = s.paramSinks[i]
-		}
-		if i < len(o.paramSinks) {
-			b = o.paramSinks[i]
-		}
-		if !sameSinks(a, b) {
-			return false
-		}
-	}
-	return true
-}
 
 // sameTaint reports whether two facts hold the same kinds from the same
 // origins.
@@ -166,11 +118,11 @@ type Engine struct {
 	sinks       map[matchKey][]*Sink
 	flows       map[matchKey][]*Flow
 	templates   map[matchKey][]*Template
-	guards      map[string][]*Guard // by function name
-	noReturn    map[string]bool     // functions that never return
-	quoting     bool                // the model has a function that escapes for a quoted literal
-	withMethods map[string]bool     // methods that add data to a rendered template
-	classes     map[string]bool     // classes the model names
+	guards      map[matchKey][]*Guard
+	noReturn    map[string]bool // functions that never return
+	quoting     bool            // the model has a function that escapes for a quoted literal
+	withMethods map[string]bool // methods that add data to a rendered template
+	classes     map[string]bool // classes the model names
 
 	patterns sync.Map // files matching an include pattern: string to []*ir.File
 
@@ -219,7 +171,7 @@ func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int)
 		sinks:       map[matchKey][]*Sink{},
 		flows:       map[matchKey][]*Flow{},
 		templates:   map[matchKey][]*Template{},
-		guards:      map[string][]*Guard{},
+		guards:      map[matchKey][]*Guard{},
 		noReturn:    map[string]bool{},
 		withMethods: map[string]bool{},
 		classes:     map[string]bool{},
@@ -244,7 +196,7 @@ func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int)
 	}
 	for i := range model.Guards {
 		g := &model.Guards[i]
-		eng.guards[g.Matcher.Name] = append(eng.guards[g.Matcher.Name], g)
+		eng.guards[key(g.Matcher)] = append(eng.guards[key(g.Matcher)], g)
 	}
 	for i := range model.Sources {
 		s := &model.Sources[i]
@@ -292,6 +244,7 @@ type outcome struct {
 	kept        map[string]*kept
 	calls       int
 	notSolved   bool
+	coarse      bool
 	readsStore  bool
 	readsGlobal bool
 }
@@ -306,6 +259,7 @@ type outcome struct {
 func (eng *Engine) run() {
 	eng.stats.Functions = len(eng.prog.units)
 	eng.resolve()
+	eng.findDeadEnds()
 	eng.order.build(eng.prog)
 	for _, u := range eng.prog.units {
 		eng.order.push(u)
@@ -388,6 +342,7 @@ func parallel(workers, n int, do func(i int)) {
 func (eng *Engine) merge(u *unit, a *outcome) {
 	push := eng.order.push
 	u.findings, u.calls, u.notSolved = a.found, a.calls, a.notSolved
+	u.coarse = a.coarse
 
 	changed := !a.sum.equal(u.sum)
 	u.sum = a.sum

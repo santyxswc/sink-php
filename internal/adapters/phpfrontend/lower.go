@@ -558,6 +558,10 @@ func (l *lowerer) function(n *ts.Node, name string, kind ir.FuncKind, static boo
 
 	paramList := l.child(n, "parameters")
 	fn.Params = l.params(paramList)
+	if t := l.child(n, "return_type"); t != nil {
+		fn.Returns = l.text(t)
+		fn.Result = l.typeClass(fn.Returns)
+	}
 	if body == nil {
 		fn.Abstract = true
 		return idx
@@ -727,14 +731,23 @@ func (l *lowerer) classDecl(n *ts.Node, kind ir.ClassKind, name string) {
 					l.file.Functions[idx].Hidden = true
 				}
 				class.Methods = append(class.Methods, idx)
+				for _, p := range l.file.Functions[idx].Params {
+					if p.Promoted {
+						class.Props = append(class.Props, ir.Prop{Name: p.Name, Type: p.Type, Class: p.Class})
+					}
+				}
 			case "property_declaration":
 				static := l.hasKid(&member, "static_modifier")
+				declared := ""
+				if t := l.child(&member, "type"); t != nil {
+					declared = l.text(t)
+				}
 				for _, el := range l.kids(&member) {
 					if l.kind(&el) != "property_element" {
 						continue
 					}
 					if nameNode := l.child(&el, "name"); nameNode != nil {
-						class.Props = append(class.Props, ir.Prop{Name: strings.TrimPrefix(l.text(nameNode), "$"), Static: static})
+						class.Props = append(class.Props, ir.Prop{Name: strings.TrimPrefix(l.text(nameNode), "$"), Static: static, Type: declared, Class: l.typeClass(declared)})
 					}
 				}
 			case "use_declaration":

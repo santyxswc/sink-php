@@ -36,7 +36,7 @@ const DefaultParseBudget = 10 * time.Second
 var loweringFields = []string{
 	"left", "right", "operator", "condition", "body", "alternative", "name", "object", "scope", "function",
 	"arguments", "value", "type", "parameters", "reference_modifier", "static_modifier", "initialize", "update",
-	"return_expression", "conditional_expressions", "alias", "argument",
+	"return_expression", "return_type", "conditional_expressions", "alias", "argument",
 }
 
 // Frontend implements app.Frontend. It is immutable after New and safe for

@@ -51,8 +51,14 @@ func (a *analysis) targets(c *ir.Call) []*unit {
 		}
 	case k.name == "":
 	case class != "":
-		return prog.findMethod(class, k.name)
+		if found := prog.findMethod(class, k.name); len(found) > 0 || c.Kind != ir.CallMethod {
+			return found
+		}
+		return prog.implementations(class, k.name)
 	case c.Kind == ir.CallMethod && !strings.HasPrefix(k.name, "__"):
+		if declared := a.declaredType(c.Receiver); declared != "" {
+			return prog.implementations(declared, k.name) // a class of a library
+		}
 		// The type of the object is not known. If only a few classes of
 		// the program have a method with this name, it is likely one of
 		// them.
@@ -61,6 +67,16 @@ func (a *analysis) targets(c *ir.Call) []*unit {
 		}
 	}
 	return nil
+}
+
+// guesses reports whether the methods a call may run are only likely: the
+// class of the object is not known, or does not have the method itself.
+func (a *analysis) guesses(c *ir.Call) bool {
+	if c.Kind != ir.CallMethod {
+		return false
+	}
+	k, class := a.callee(c)
+	return class == "" || len(a.eng.prog.findMethod(class, k.name)) == 0
 }
 
 // link is a call or an include of a function, resolved to the functions of
@@ -75,8 +91,9 @@ type link struct {
 func (eng *Engine) links(u *unit) []link {
 	a := &analysis{eng: eng, u: u, fn: u.fn, path: u.file.Path}
 	a.inferTypes()
+	u.changes = writes(u.fn)
 	var out []link
-	for i, reached := range reachable(u.fn) {
+	for i, reached := range reachable(u.fn, nil) {
 		if !reached {
 			continue
 		}
@@ -92,6 +109,12 @@ func (eng *Engine) links(u *unit) []link {
 				if len(found) == 0 {
 					continue
 				}
+				if a.guesses(in.Call) {
+					if u.guesses == nil {
+						u.guesses = map[*ir.Instr]bool{}
+					}
+					u.guesses[in] = true
+				}
 				l := link{in: in, targets: found, requests: make([]request, len(found))}
 				for n, t := range found {
 					l.requests[n] = a.constants(t, in)
@@ -103,9 +126,39 @@ func (eng *Engine) links(u *unit) []link {
 	return out
 }
 
+// writes returns the variables a function may write to, or to a part of. A
+// variable handed to a call counts: it may be passed by reference.
+func writes(fn *ir.Function) map[string]bool {
+	byRef := false
+	for _, p := range fn.Params {
+		byRef = byRef || p.ByRef
+	}
+	if !byRef {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, blk := range fn.Blocks {
+		for i := range blk.Instrs {
+			in := &blk.Instrs[i]
+			if in.Dst != nil && in.Dst.Root == ir.RootVar {
+				out[in.Dst.Name] = true
+			}
+			switch in.Op {
+			case ir.OpAssignRef, ir.OpClosure, ir.OpOpaque, ir.OpCall, ir.OpVarWrite, ir.OpConstruct:
+				for _, v := range in.Args {
+					if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar {
+						out[p.Name] = true
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // reachable returns which blocks of a function some path from its entry
-// leads to.
-func reachable(fn *ir.Function) []bool {
+// leads to, given the ones that control does not leave the normal way.
+func reachable(fn *ir.Function, dead map[int]bool) []bool {
 	reached := make([]bool, len(fn.Blocks))
 	if len(reached) == 0 {
 		return reached
@@ -113,9 +166,14 @@ func reachable(fn *ir.Function) []bool {
 	reached[0] = true
 	todo := []int{0}
 	for len(todo) > 0 {
-		blk := fn.Blocks[todo[len(todo)-1]]
+		at := todo[len(todo)-1]
+		blk := fn.Blocks[at]
 		todo = todo[:len(todo)-1]
-		for _, next := range [][]int{blk.Term.Succs, blk.Handlers} {
+		succs := blk.Term.Succs
+		if dead[at] {
+			succs = nil
+		}
+		for _, next := range [][]int{succs, blk.Handlers} {
 			for _, n := range next {
 				if !reached[n] {
 					reached[n] = true
@@ -163,6 +221,75 @@ func (eng *Engine) resolve() {
 			}
 		}
 	}
+}
+
+// findDeadEnds finds the calls that never return: abort(404), and those of the
+// functions of the program that on every path throw or end the request. What
+// follows them in the code runs only when the check before them passed.
+func (eng *Engine) findDeadEnds() {
+	returns := make([]bool, len(eng.prog.units))
+	update := func(u *unit) bool {
+		dead := map[int]bool{}
+		for _, blk := range u.fn.Blocks {
+			for i := range blk.Instrs {
+				if in := &blk.Instrs[i]; eng.stopsAt(u, in, returns) {
+					dead[blk.ID] = true
+				}
+			}
+		}
+		u.deadEnds = dead
+		if u.fn.Generator {
+			return true
+		}
+		for i, reached := range reachable(u.fn, dead) {
+			if reached && !dead[i] && u.fn.Blocks[i].Term.Kind == ir.TermReturn {
+				return true
+			}
+		}
+		return false
+	}
+	// Every function is taken for one that does not return until a path that
+	// does is found.
+	todo := slices.Clone(eng.prog.units)
+	waiting := make([]bool, len(todo))
+	for len(todo) > 0 && eng.ctx.Err() == nil {
+		u := todo[0]
+		todo = todo[1:]
+		waiting[u.id] = false
+		if !update(u) || returns[u.id] {
+			continue
+		}
+		returns[u.id] = true
+		for _, d := range u.dependents {
+			if !waiting[d.id] {
+				waiting[d.id] = true
+				todo = append(todo, d)
+			}
+		}
+	}
+}
+
+// stopsAt reports whether an instruction never lets control go on.
+func (eng *Engine) stopsAt(u *unit, in *ir.Instr, returns []bool) bool {
+	targets := u.callees[in]
+	switch {
+	case in.Op == ir.OpInclude:
+		if len(targets) != 1 {
+			return false
+		}
+	case in.Op != ir.OpCall || in.Call.Partial:
+		return false
+	case len(targets) == 0:
+		return in.Call.Kind == ir.CallFunction && eng.noReturn[normName(in.Call.Name)]
+	case u.guesses[in]:
+		return false
+	}
+	for _, t := range targets {
+		if returns[t.id] {
+			return false
+		}
+	}
+	return true
 }
 
 // schedule holds the units to analyze, and hands them out in the order that

@@ -137,6 +137,7 @@ type rawSanitizer struct {
 	To         yaml.Node `yaml:"to"`
 	Removes    yaml.Node `yaml:"removes"`
 	Within     yaml.Node `yaml:"within"`
+	When       yaml.Node `yaml:"when"`
 	rawMatcher `yaml:",inline"`
 }
 
@@ -147,7 +148,14 @@ type rawGuard struct {
 	Removes     yaml.Node `yaml:"removes"`
 	Trusted     yaml.Node `yaml:"trusted"`
 	SafePattern yaml.Node `yaml:"safe-pattern"`
+	When        yaml.Node `yaml:"when"`
 	rawMatcher  `yaml:",inline"`
+}
+
+// rawWhen is the value of "when".
+type rawWhen struct {
+	Arg yaml.Node `yaml:"arg"`
+	Is  yaml.Node `yaml:"is"`
 }
 
 // rawPropagator is an entry of "propagators".

@@ -430,7 +430,7 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		if c.foreign && d.from.value == theObject {
 			f = a.writtenTo(e, c.on, d.from.field)
 		}
-		a.through(c.in.Span, f, d.sinks, c.desc, &out.reached)
+		a.through(c.in.Span, f, a.elsewhere(c.in, d.sinks), c.desc, &out.reached)
 	}
 
 	if c.in.Call.Kind == ir.CallNew { // the object the constructor filled
@@ -459,6 +459,21 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 			out.changed[j], _ = joinCells(out.changed[j], outputs[i+1])
 		}
 	}
+}
+
+// elsewhere leaves out of the sinks of a guessed callee the call itself. A
+// wrapper that calls the method of the same name of a database is guessed to
+// call itself; the rules report that call, without a turn through the wrapper.
+func (a *analysis) elsewhere(in *ir.Instr, sinks []sinkReach) []sinkReach {
+	if !a.u.guesses[in] {
+		return sinks
+	}
+	here := a.loc(in.Span)
+	at := func(r sinkReach) bool { return r.loc == here }
+	if !slices.ContainsFunc(sinks, at) {
+		return sinks
+	}
+	return slices.DeleteFunc(slices.Clone(sinks), at)
 }
 
 // spread reports whether argument j of a call is unpacked with "...".

@@ -180,6 +180,7 @@ sinks:
 | `kind` | yes | One declared kind. A sink has one kind. For two kinds, write two sinks. |
 | `param` | no | A parameter name, for named arguments. |
 | `unknown-receiver` | no | With `method`. |
+| `unless-true` | no | The index of an argument that, given as a literal `true`, makes the function return its text instead of printing it. The call is then not a sink. `print_r` has it at 1. |
 
 ## Sanitizers and propagators
 

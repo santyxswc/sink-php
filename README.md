@@ -192,7 +192,7 @@ The decisions that shape the analysis:
 
 ## Results
 
-Every finding on DVWA was reviewed by hand. Precision, recall and the cause of each miss are published in [docs/evaluation.md](docs/evaluation.md). For performance, the Laravel framework sources (3,217 files, about 590,000 lines) are scanned in about 1.6 seconds using about 810 MB on an 8-core desktop, with 0 findings.
+Every finding on DVWA was reviewed by hand. Precision, recall and the cause of each miss are published in [docs/evaluation.md](docs/evaluation.md). For performance, the Laravel framework sources (3,217 files, about 590,000 lines) are scanned in about 3 seconds using about 950 MB on an 8-core desktop, with 0 findings.
 
 Psalm 7.44.0 and Semgrep Community Edition 1.190.0 were run on the same DVWA commit and scored against one list of 65 vulnerable locations, read by hand. Precision and recall: sink-php 84.9% and 95.4%, Psalm 53.2% and 38.5%, Semgrep CE 71.4% and 30.8%. Neither Psalm nor Semgrep CE reports a listed location that sink-php misses; the three that sink-php misses are DOM XSS, which no tool here reports. One scan of DVWA takes 0.08 s with sink-php, 2.1 s with Semgrep CE and 8.6 s with Psalm (median of three runs). DVWA is also the target sink-php was improved against, version after version, so its recall there is an upper bound; the other two tools ran with their defaults. The benchmark runs with one command, `bench/run.sh`; the tables and the reading are in [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 
@@ -209,7 +209,7 @@ sink-php is not sound and does not claim to be. No findings does not mean the co
 - Dynamic features are approximated: `$$x`, `eval`, reflection, dynamic calls, and includes without a constant directory.
 - References and aliasing (`&$x`) are not tracked, except for parameters passed by reference and `foreach` by reference.
 - Laravel is the only framework modeled.
-- Precision on large applications is low. In random samples of findings on two real projects, each checked in the code, none of 60 was real in v0.5.0, 3 of 60 midway to v0.6.0 and 11 of 60 (18%) after it. Those two projects were also used to improve the tool. On four others that were not, none of 120 was real: 60 in FreshRSS and Piwigo, and 60 in Cacti and osTicket. The findings went from 1,459 to 76 on one project and from 721 to 113 on the other; what is left is still mostly noise, [with its causes](docs/evaluation.md#large-real-projects).
+- Precision on large applications is low. In random samples of findings on two real projects, each checked in the code, none of 60 was real in v0.5.0, 3 of 60 midway to v0.6.0 and 11 of 60 (18%) after it. Those two projects were also used to improve the tool. On four others that were not, none of 120 was real: 60 in FreshRSS and Piwigo, and 60 in Cacti and osTicket. The findings went from 1,459 to 35 on one project and from 721 to 56 on the other; what is left is still mostly noise, [with its causes](docs/evaluation.md#large-real-projects).
 
 See [docs/design.md](docs/design.md) and [docs/evaluation.md](docs/evaluation.md) for the full list.
 

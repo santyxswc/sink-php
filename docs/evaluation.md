@@ -514,9 +514,10 @@ at random, and each was read in the code along its trace. Nothing was run.
 | None | v0.6.0 | 135 / 234 | | | | |
 | Third, seed 20261224 | during v0.7.0, with fields followed across calls | 88 / 155 | 30 + 30 | 11 | 1 | 47 |
 | None | v0.7.0, with the causes of the third sample marked below | 76 / 113 | | | | |
-| Fourth, seed 20261225, **two other projects**: FreshRSS 1.31.0 / Piwigo 16.5.0 | after v0.7.0 | 223 / 920 | 30 + 30 | 0 | 4 | 56 |
-| Fifth, seed 20261226, **two other projects again**: Cacti 1.2.31 / osTicket 1.18.5 | after v0.7.0, with the causes of the fourth sample fixed as marked below | 2083 / 3559 | 30 + 30 | 0 | 0 | 60 |
-| None, Cacti / osTicket | the same, with the causes of the fifth sample fixed as marked below | 400 / 675 | | | | |
+| Fourth, seed 20261225, **two other projects**: FreshRSS 1.31.0 / Piwigo 16.5.0 | during v0.8.0 | 223 / 920 | 30 + 30 | 0 | 4 | 56 |
+| Fifth, seed 20261226, **two other projects again**: Cacti 1.2.31 / osTicket 1.18.5 | during v0.8.0, with the causes of the fourth sample fixed as marked below | 2083 / 3559 | 30 + 30 | 0 | 0 | 60 |
+| None, Cacti / osTicket | v0.8.0, with the causes of the fifth sample fixed as marked below | 400 / 675 | | | | |
+| None | v0.8.0 | 35 / 56 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -580,19 +581,19 @@ The causes found, and what was done:
 | `print_r($x, true)` as output, `echo` of a function that returns a status | Fixed in v0.6.0 |
 | Arrays and objects lose their fields when they are returned or passed as an argument. 10 in the second sample | Fixed in v0.7.0 |
 | The taint of the values of an array reaches its keys after a write with a computed key. 6 in the second sample | Fixed in v0.7.0 |
-| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Fixed in v0.7.0 for assignments and loops; `settype()` with the type of a scalar default fixed after v0.7.0, with that of an array default open |
+| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Fixed in v0.7.0 for assignments and loops; `settype()` with the type of a scalar default fixed in v0.8.0, with that of an array default open |
 | Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Fixed in v0.7.0 for `filter_var()`, UUID classes and functions that never return; functions of the program that answer true or false, or throw, are read too |
-| `preg_replace()` that leaves only safe characters | Fixed after v0.7.0 for one negated class, as `/[^a-z0-9]/` |
-| `array_map()` with the name of a function, and other callbacks | Fixed after v0.7.0 when the code names the callback |
+| `preg_replace()` that leaves only safe characters | Fixed in v0.8.0 for one negated class, as `/[^a-z0-9]/` |
+| `array_map()` with the name of a function, and other callbacks | Fixed in v0.8.0 when the code names the callback |
 | A method of a library class was taken for one of the program with the same name, although the type was declared | Fixed in v0.7.0 |
 | The class of a result was not used when the object was not known, so another method with the same name was taken. 10 in the third sample | Fixed in v0.7.0 |
 | `(array) $x` mixed the keys of an array with its values. 4 in the third sample | Fixed in v0.7.0 |
-| One key or property that is computed taints the others of an object or a configuration array. 8 in the third sample | Partly fixed after v0.7.0: a function that returns the element it is asked for is analyzed for each key |
-| `$$name` is read as any variable. 3 in the third sample | Fixed after v0.7.0 when the name, a list it is taken from or its start is in the code. 2 of the 3 |
-| What is stored in a table is not told apart by column in every query. 3 in the third sample | Fixed after v0.7.0: the taint of a row remembers its column |
-| A loop that removes the elements that fail a check was not a guard | Fixed after v0.7.0 |
-| The fields of a row were mixed when the row went through a list | Fixed after v0.7.0 |
-| Output with a type that is not HTML | Fixed after v0.7.0 when `header()` is called in the same file or in a function it calls |
+| One key or property that is computed taints the others of an object or a configuration array. 8 in the third sample | Partly fixed in v0.8.0: a function that returns the element it is asked for is analyzed for each key |
+| `$$name` is read as any variable. 3 in the third sample | Fixed in v0.8.0 when the name, a list it is taken from or its start is in the code. 2 of the 3 |
+| What is stored in a table is not told apart by column in every query. 3 in the third sample | Fixed in v0.8.0: the taint of a row remembers its column |
+| A loop that removes the elements that fail a check was not a guard | Fixed in v0.8.0 |
+| The fields of a row were mixed when the row went through a list | Fixed in v0.8.0 |
+| Output with a type that is not HTML | Fixed in v0.8.0 when `header()` is called in the same file or in a function it calls |
 | A second query that runs only after a certain error of the first is reported as well. 3 in the third sample | Open |
 | An escape function of the program, built on `PDO::quote()`. 2 in the third sample | Open |
 

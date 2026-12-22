@@ -48,6 +48,7 @@ type query struct {
 	tables  []string
 	columns []column // written, or read when the query reads
 	all     bool     // a reading query takes every column
+	values  []queryValue
 }
 
 const identifier = "[`\"\\[]?([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)?)[`\"\\]]?"
@@ -357,39 +358,29 @@ func (a *analysis) storedForm(f fact) fact {
 // columns it takes may hold.
 func (a *analysis) database(e *env, in *ir.Instr) fact {
 	var out fact
-	for _, arg := range a.queryArgs(in) {
-		out = join(out, a.runQuery(e, in, arg))
+	for _, i := range a.queryIndexes(in) {
+		// Functions that run a query with placeholders in one call take
+		// the values in the argument after it.
+		var params ir.Value
+		if i+1 < len(in.Args) {
+			params = in.Args[i+1]
+		}
+		out = join(out, a.runQuery(e, in, in.Args[i], params))
 	}
 	return out
 }
 
 // runQuery applies one query argument to the store.
-func (a *analysis) runQuery(e *env, in *ir.Instr, arg ir.Value) fact {
-	if a.texts == nil {
-		a.texts = a.findTexts()
-	}
-	at := a.textAt[in]
-	budget := maxQueryParts
+func (a *analysis) runQuery(e *env, in *ir.Instr, arg, params ir.Value) fact {
 	var out fact
-	for _, parts := range a.queryTexts(arg, at, &budget, map[string]bool{}) {
-		var text strings.Builder
-		var values []ir.Value
-		for _, p := range parts {
-			if p.value == nil {
-				text.WriteString(p.text)
-				continue
-			}
-			text.WriteByte(1)
-			text.WriteString(strconv.Itoa(len(values)))
-			text.WriteByte(2)
-			values = append(values, p.value)
-		}
-		q := parseQuery(text.String())
-		if q == nil {
-			continue
-		}
+	for _, q := range a.queries(in, arg) {
 		if q.writes {
-			a.keepRows(e, in, q, values)
+			a.keepRows(in, q, func(v queryValue) fact {
+				if v.value != nil {
+					return a.read(e, v.value, in.Span)
+				}
+				return a.elementOf(e, params, v.param, in.Span)
+			})
 			continue
 		}
 		a.eng.storeReaders[a.u] = struct{}{}
@@ -408,8 +399,39 @@ func (a *analysis) runQuery(e *env, in *ir.Instr, arg ir.Value) fact {
 	return out
 }
 
-// keepRows records the request data a query writes to its table.
-func (a *analysis) keepRows(e *env, in *ir.Instr, q *query, values []ir.Value) {
+// queries reads the texts that the query argument of a call may hold, and
+// leaves out the ones it does not understand.
+func (a *analysis) queries(in *ir.Instr, arg ir.Value) []*query {
+	if a.texts == nil {
+		a.texts = a.findTexts()
+	}
+	budget := maxQueryParts
+	var out []*query
+	for _, parts := range a.queryTexts(arg, a.textAt[in], &budget, map[string]bool{}) {
+		var text strings.Builder
+		var values []queryValue
+		for _, p := range parts {
+			if p.value == nil {
+				text.WriteString(p.text)
+				continue
+			}
+			text.WriteByte(1)
+			text.WriteString(strconv.Itoa(len(values)))
+			text.WriteByte(2)
+			values = append(values, queryValue{value: p.value})
+		}
+		marked, values := placeholders(text.String(), values)
+		if q := parseQuery(marked); q != nil {
+			q.values = values
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// keepRows records the request data a query writes to its table. read gives
+// the taint of each value of the query.
+func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact) {
 	if !a.report {
 		return
 	}
@@ -417,7 +439,7 @@ func (a *analysis) keepRows(e *env, in *ir.Instr, q *query, values []ir.Value) {
 	for _, col := range q.columns {
 		var f fact
 		for _, i := range col.values {
-			f = join(f, a.read(e, values[i], in.Span))
+			f = join(f, read(q.values[i]))
 		}
 		f = a.storedForm(f).step(a.path, in.Span, "stored in the table `"+q.tables[0]+"`")
 		if len(f) == 0 {
@@ -436,6 +458,15 @@ func (a *analysis) keepRows(e *env, in *ir.Instr, q *query, values []ir.Value) {
 // queryArgs returns the arguments of a call that are the text of a query:
 // the call is a sink of the kind of the database.
 func (a *analysis) queryArgs(in *ir.Instr) []ir.Value {
+	var out []ir.Value
+	for _, i := range a.queryIndexes(in) {
+		out = append(out, in.Args[i])
+	}
+	return out
+}
+
+// queryIndexes returns where those arguments stand in the call.
+func (a *analysis) queryIndexes(in *ir.Instr) []int {
 	c := in.Call
 	if c == nil || c.Partial || a.eng.model.Database == 0 {
 		return nil
@@ -448,10 +479,10 @@ func (a *analysis) queryArgs(in *ir.Instr) []ir.Value {
 		if s.Kind != a.eng.model.Database || s.Arg.Kind != PosArg {
 			continue
 		}
-		var out []ir.Value
+		var out []int
 		for _, j := range argsAt(in, s.Arg.Index, s.Param) {
 			if j < len(in.Args) {
-				out = append(out, in.Args[j])
+				out = append(out, j)
 			}
 		}
 		return out

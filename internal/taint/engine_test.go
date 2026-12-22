@@ -782,3 +782,37 @@ func TestFailedQueryQuotesTheRequest(t *testing.T) {
 		program(t, nil, src)
 	})
 }
+
+func TestPreparedStatementsFillTheTable(t *testing.T) {
+	show := "<?php\nforeach ($db->query(\"SELECT a FROM t\") as $row) {\n  echo $row['a'];\n}\n"
+	found := []string{"b.php:3 " + xss}
+	tests := []struct {
+		name  string
+		write string
+		want  []string
+	}{
+		{"values in execute", `$s = $db->prepare("INSERT INTO t (a, b) VALUES (?, ?)"); $s->execute([$_POST['x'], 1]);`, found},
+		{"the value of another column", `$s = $db->prepare("INSERT INTO t (a, b) VALUES (?, ?)"); $s->execute([1, $_POST['x']]);`, nil},
+		{"a chained call", `$db->prepare("INSERT INTO t (a) VALUES (?)")->execute([$_POST['x']]);`, found},
+		{"names with a colon", `$s = $db->prepare("INSERT INTO t (a, b) VALUES (:a, :b)"); $s->execute([':a' => $_POST['x'], ':b' => 1]);`, found},
+		{"names without a colon", `$s = $db->prepare("INSERT INTO t (a, b) VALUES (:a, :b)"); $s->execute(['a' => 1, 'b' => $_POST['x']]);`, nil},
+		{"an update", `$s = $db->prepare("UPDATE t SET a = :a WHERE id = :id"); $s->execute(['a' => $_POST['x'], 'id' => 1]);`, found},
+		{"what selects the rows is not stored", `$s = $db->prepare("UPDATE t SET a = 1 WHERE id = ?"); $s->execute([$_POST['x']]);`, nil},
+		{"bindValue by name", `$s = $db->prepare("INSERT INTO t (a) VALUES (:a)"); $s->bindValue(':a', $_POST['x']); $s->execute();`, found},
+		{"bindValue by position", `$s = $db->prepare("INSERT INTO t (b, a) VALUES (?, ?)"); $s->bindValue(2, $_POST['x']); $s->execute();`, found},
+		{"bindValue of another position", `$s = $db->prepare("INSERT INTO t (b, a) VALUES (?, ?)"); $s->bindValue(1, $_POST['x']); $s->execute();`, nil},
+		{"bindParam before the value", `$s = $db->prepare("INSERT INTO t (a) VALUES (:a)"); $s->bindParam(':a', $v); $v = $_POST['x']; $s->execute();`, found},
+		{"bindValue before the value", `$s = $db->prepare("INSERT INTO t (a) VALUES (:a)"); $s->bindValue(':a', $v); $v = $_POST['x']; $s->execute();`, nil},
+		{"mysqli bind_param", `$s = $db->prepare("INSERT INTO t (b, a) VALUES (?, ?)"); $n = $_POST['x']; $s->bind_param("is", $id, $n); $s->execute();`, found},
+		{"mysqli functions", `$s = mysqli_prepare($c, "INSERT INTO t (a) VALUES (?)"); mysqli_stmt_bind_param($s, "s", $v); $v = $_POST['x']; mysqli_stmt_execute($s);`, found},
+		{"a value made harmless", `$s = $db->prepare("INSERT INTO t (a) VALUES (?)"); $s->execute([htmlspecialchars($_POST['x'])]);`, nil},
+		{"a question mark in a literal", `$s = $db->prepare("INSERT INTO t (a, b) VALUES ('why?', ?)"); $s->execute([$_POST['x']]);`, nil},
+		{"the statement a variable holds where it runs", `$s = $db->prepare("INSERT INTO t (a) VALUES (?)"); $s = $db->prepare("INSERT INTO other (a) VALUES (?)"); $s->execute([$_POST['x']]);`, nil},
+		{"an array built before", `$v = ['a' => $_POST['x']]; $s = $db->prepare("INSERT INTO t (a) VALUES (:a)"); if ($s) { $s->execute($v); }`, found},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			program(t, tc.want, "<?php\n"+tc.write+"\n", show)
+		})
+	}
+}

@@ -60,7 +60,7 @@ For the session, a write to `$_SESSION['id']` in any file is kept under that key
 
 For the database, the analysis reads the text of the queries. An `INSERT` or `UPDATE` keeps the facts it writes by table and column; a `SELECT` returns what its columns hold. SQL escaping is undone on the way in, because the database stores the original text.
 
-This is an approximation. It does not know which request came first, or whether the row was deleted. It assumes that what can be stored can be read, which is the useful assumption when looking for flaws. It does not read prepared statements, query builders or ORMs yet.
+This is an approximation. It does not know which request came first, or whether the row was deleted. It assumes that what can be stored can be read, which is the useful assumption when looking for flaws. Version 0.5.0 does not read prepared statements, query builders or ORMs.
 
 ## Three mistakes
 

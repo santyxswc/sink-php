@@ -410,7 +410,7 @@ The golden files that the test suite compares against are in `testdata/ir`, one 
 
 The taint analysis is a forward dataflow analysis over the IR. It analyzes every function of the scanned files, writes a summary of what each function does with its inputs, and uses the summaries at call sites, so taint is followed across functions, methods, closures and `include` statements. Which APIs are sources, sinks, sanitizers and propagators comes from a model loaded from rule files ([ADR 0003](adr/0003-rule-format.md)); the engine knows nothing about PHP names. A finding is one source reaching one sink of a kind that the data is still tainted for.
 
-Source references: the solver is `internal/dataflow/solve.go`. The analysis is in `internal/taint`: `model.go` (the model), `fact.go` (abstract values), `constant.go` (constant propagation), `transfer.go` (one function), `guard.go` (validation checks), `engine.go` (summaries and the fixpoint), `program.go` (the index of the program) and `include.go` (includes and globals). `engine_test.go` states the guaranteed behaviour as PHP snippets with the findings they must produce.
+Source references: the solver is `internal/dataflow/solve.go`. The analysis is in `internal/taint`: `model.go` (the model), `fact.go` (abstract values), `constant.go` (constant propagation), `transfer.go` (one function), `guard.go` (validation checks), `store.go` and `column.go` (tables and the session), `engine.go` (summaries and the fixpoint), `program.go` (the index of the program) and `include.go` (includes and globals). `engine_test.go` states the guaranteed behaviour as PHP snippets with the findings they must produce.
 
 ### The dataflow solver
 
@@ -1390,9 +1390,22 @@ show.php:6:9: Untrusted data from `$_POST["name"]` reaches `echo` [php/reflected
 
 * The table must be written in the text. A table name built from a prefix variable, a query made by a query builder or an ORM, and a query whose text comes from another function are not read.
 * Prepared statements are followed inside one function, from the variable that holds the statement (below). A statement kept in a property, or prepared in one function and run in another, stores nothing.
-* The row is one value. `SELECT name, comment` followed by `$row[0]` reads both columns, so a clean column read next to a tainted one is reported.
-* Columns are matched by name, without the schema: two tables of the same name are one, and an alias in the select list (`a AS b`) is read as the column `a`.
+* A column read by number (`$row[0]`) may be any of the columns read.
+* Columns are matched by name, without the schema: two tables of the same name are one.
 * As with the session, the order of requests is not known and nothing is ever removed.
+
+**Columns.** The code is `internal/taint/column.go`. A row is one value for the analysis, and it goes through functions, lists and objects before a page prints one element of it. So the column is not kept in the value but in the taint: an item read back from a table remembers its column, and reading an element with another name leaves it out.
+
+```php
+<?php
+$row = mysqli_fetch_assoc(mysqli_query($db, 'SELECT id, name AS title FROM users'));
+echo $row['id'];     // what was stored in users.name is not here
+echo $row['title'];  // but it is here
+```
+
+The keys of a row are the names of the columns, which the request does not choose, so `foreach ($row as $k => $v)` gives a clean `$k`. The column is forgotten as soon as the keys may have other names, and the item is then read under any of them: a text made of the value, a function that the program does not declare (except the ones that fetch rows and the array functions that keep the keys), a computed key such as `$out['user_' . $k]`, `extract()`, an expression, a union or an inner query in the select list, and the fetch modes that make keys out of values. A property with another name keeps the item, as the object may be a result that has its row in it (`$result->fields['name']`).
+
+A query is often put together by a function, `'UPDATE t SET ' . set($data)`. The columns are then the keys of the array given to it. An item that is in two elements, or in the array as a whole, goes to the entry that every read of the table sees.
 
 **Prepared statements.** The text of a prepared `INSERT` or `UPDATE` has placeholders where the values go, and the values come in another call. `internal/taint/prepared.go` puts them together: each placeholder outside quotes (`?`, `:name`, `$1`) becomes a value mark like the ones of concatenated values, and a call on the statement says what fills it.
 

@@ -61,6 +61,10 @@ type origin struct {
 	// analyzed once for everything that includes it, and this is what
 	// keeps the data of one includer from coming out in another.
 	via *unit
+
+	// column is the column of a table the data was read back from, while
+	// it is still in the row (column.go).
+	column string
 }
 
 // item is taint from one origin.
@@ -128,17 +132,26 @@ func covers(a, b fact) bool {
 func (f fact) holds(in item) bool {
 	for _, have := range f {
 		if have.label == in.label && have.from == in.from {
-			return have.kinds.Has(in.kinds)
+			if have.kinds.Has(in.kinds) {
+				return true
+			}
+			break
 		}
 	}
-	// An origin the fact does not tell apart: it is accounted for when the
-	// fact has no room for more origins and already carries the kinds.
-	return f.count(in.label) >= maxItemsPerLabel && f.kindsOf(in.label).Has(in.kinds)
+	// Taint that is read under any name accounts for that of one column.
+	// So does the item that takes the origins the fact has no room for.
+	full := f.count(in.label) >= maxItemsPerLabel
+	for _, have := range f {
+		if have.label == in.label && have.from.column == anyColumn(in.label) && have.kinds.Has(in.kinds) && (full || have.from.same(in.from)) {
+			return true
+		}
+	}
+	return false
 }
 
 // union returns the join of two facts and whether it holds more than a.
-// The order of growth is finite: an item can gain kinds, and a fact can
-// gain origins up to a bound.
+// The order of growth is finite: an item can gain kinds and lose its column,
+// and a fact can gain origins up to a bound.
 func union(a, b fact) (fact, bool) {
 	if len(b) == 0 {
 		return a, false
@@ -152,34 +165,90 @@ func union(a, b fact) (fact, bool) {
 
 	out := make(fact, len(a), len(a)+len(b))
 	copy(out, a)
-next:
 	for _, in := range b {
-		first := -1
-		for i := range out {
-			if out[i].label != in.label {
-				continue
-			}
-			if out[i].from == in.from {
-				// The provenance kept is the one that accounts for more:
-				// a path through a sanitizer explains the kinds it left,
-				// not the ones a second path brings.
-				if in.kinds != out[i].kinds && in.kinds.Has(out[i].kinds) {
-					out[i].why = in.why
-				}
-				out[i].kinds |= in.kinds
-				continue next
-			}
-			if first < 0 {
-				first = i
-			}
-		}
-		if first >= 0 && out.count(in.label) >= maxItemsPerLabel {
-			out[first].kinds |= in.kinds
+		at := out.place(in)
+		if at < 0 {
+			out = append(out, in)
 			continue
 		}
-		out = append(out, in)
+		have := &out[at]
+		// The provenance kept is the one that accounts for more: a path
+		// through a sanitizer explains the kinds it left, not the ones a
+		// second path brings.
+		if have.from.same(in.from) && in.kinds != have.kinds && in.kinds.Has(have.kinds) {
+			have.why = in.why
+		}
+		have.kinds |= in.kinds
+		if have.from.column != in.from.column {
+			have.from.column = anyColumn(in.label)
+			out = out.absorb(at)
+		}
 	}
 	return out, true
+}
+
+// place returns the item that an incoming one is joined into, or -1 when it
+// gets a place of its own: the one of the same origin, if the columns are
+// the same or either is read under any name, and otherwise, when there is no
+// room for more origins, the first that is read under any name.
+func (f fact) place(in item) int {
+	any, first, n := -1, -1, 0
+	for i, have := range f {
+		if have.label != in.label {
+			continue
+		}
+		if have.from == in.from {
+			return i
+		}
+		free := have.from.column == anyColumn(in.label)
+		if have.from.same(in.from) && (free || in.from.column == anyColumn(in.label)) {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+		if free && any < 0 {
+			any = i
+		}
+		n++
+	}
+	switch {
+	case n < maxItemsPerLabel:
+		return -1
+	case any >= 0:
+		return any
+	default:
+		return first
+	}
+}
+
+// absorb joins into an item that is read under any name the ones of the
+// same origin that are in one column.
+func (f fact) absorb(at int) fact {
+	out := f[:0:0]
+	kinds := f[at].kinds
+	for i, it := range f {
+		if i != at && it.label == f[at].label && it.from.same(f[at].from) {
+			kinds |= it.kinds
+		}
+	}
+	for i, it := range f {
+		switch {
+		case i == at:
+			it.kinds = kinds
+			out = append(out, it)
+		case it.label == f[at].label && it.from.same(f[at].from):
+		default:
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// same reports whether two origins are the same place, in whatever column.
+func (o origin) same(p origin) bool {
+	o.column, p.column = "", ""
+	return o == p
 }
 
 // join is union without the report of growth.
@@ -303,7 +372,7 @@ func (c cell) empty() bool { return len(c.whole) == 0 && len(c.fields) == 0 }
 func (c cell) flat() fact {
 	out := c.whole
 	for _, ff := range c.fields {
-		out = join(out, ff.f)
+		out = join(out, ff.f.loosen()) // the rows are no longer where they were
 	}
 	return out
 }
@@ -339,11 +408,36 @@ func (c cell) look(name string, inside bool) (out fact, all bool) {
 		if apart != "" && !within(ff.name, apart) {
 			continue
 		}
-		if related, deeper := overlaps(ff.name, name); related && (inside || !deeper) {
-			out = join(out, ff.f)
+		related, deeper := overlaps(ff.name, name)
+		switch {
+		case !related || deeper && !inside:
+		case deeper:
+			out = join(out, ff.f.loosen())
+		default:
+			out = join(out, ff.f.under(below(name, depth(ff.name))))
 		}
 	}
 	return out, apart != ""
+}
+
+// inside returns what the fields at a name and in it hold, without what the
+// values they are in are tainted with.
+func (c cell) inside(name string) fact {
+	var out fact
+	for _, ff := range c.fields {
+		if related, _ := overlaps(ff.name, name); related && depth(ff.name) >= depth(name) {
+			out = join(out, ff.f.loosen())
+		}
+	}
+	return out
+}
+
+// below returns what is left of a field name after some steps.
+func below(name string, steps int) string {
+	for ; steps > 0; steps-- {
+		_, name, _ = strings.Cut(name, nested)
+	}
+	return name
 }
 
 // overlaps reports whether a read of one field may see what another holds:
@@ -383,7 +477,7 @@ func (c cell) value(name string) fact {
 	if all {
 		return f
 	}
-	return join(c.whole, f)
+	return join(c.whole.under(name), f)
 }
 
 // within reports whether a field is another one, or is nested in it.
@@ -427,6 +521,9 @@ func renamed(fields []fieldFact, rename func(string) string) []fieldFact {
 			i = len(out)
 			at[name] = i
 			out = append(out, fieldFact{name: name})
+		}
+		if depth(name) < depth(ff.name) {
+			ff.f = ff.f.loosen()
 		}
 		out[i].f = join(out[i].f, ff.f)
 		out[i].own = out[i].own || ff.own && ff.name == name

@@ -215,7 +215,7 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 	}
 	whole, all := c.look(base, false)
 	if !all {
-		whole = join(a.narrow(src, base, c.whole), whole)
+		whole = join(a.narrow(src, base, c.whole.under(base)), whole)
 	}
 	if store := a.eng.stored[src.Name]; store != nil && src.Root == ir.RootVar && a.eng.stores[src.Name] {
 		for name := range store.fields {
@@ -224,7 +224,7 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 		a.readsStore = true
 		kept := join(store.whole, store.fields[base])
 		for in, ok := outer(base); ok; in, ok = outer(in) {
-			kept = join(kept, store.fields[in])
+			kept = join(kept, store.fields[in].loosen())
 		}
 		whole = join(whole, kept.step(a.path, span, "read back from `"+shown(src)+"`, where an earlier request kept it"))
 	}

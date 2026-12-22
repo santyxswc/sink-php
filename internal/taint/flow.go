@@ -43,6 +43,10 @@ type move struct {
 	// same is set when the output is the input itself, not something made
 	// from it, so that its fields stay where they are.
 	same bool
+
+	// loose is set when the rows of the input may have other keys in the
+	// output.
+	loose bool
 }
 
 // gift is taint that a function puts in an output on its own, from a source
@@ -106,7 +110,8 @@ func (a *analysis) add(to slot, f fact, same bool) {
 				a.draft.moves[[2]slot{from, to}] = m
 			}
 			m.kinds |= it.kinds
-			m.same = m.same && same
+			m.loose = m.loose || it.from.column == loose
+			m.same = m.same && same && !m.loose
 		}
 	}
 }
@@ -144,7 +149,7 @@ func (d *draft) coarsen() {
 		from, to := slot{value: m.from.value}, slot{value: m.to.value}
 		c := moves[[2]slot{from, to}]
 		if c == nil {
-			c = &move{from: from, to: to}
+			c = &move{from: from, to: to, loose: true}
 			moves[[2]slot{from, to}] = c
 		}
 		c.kinds |= m.kinds
@@ -289,14 +294,14 @@ func (a *analysis) leaveObject(e *env) {
 	opaque := a.eng.prog.opaque(normName(a.fn.Class))
 	record := func(field string, f fact) {
 		if !strings.HasPrefix(field, "->") {
-			field = wholeObject
+			field, f = wholeObject, f.loosen()
 		}
 		a.add(slot{theObject, field}, a.guarded(e, this, f), false)
 	}
 	record(wholeObject, c.whole)
 	for _, ff := range c.fields {
 		if opaque && ff.name != anyProperty {
-			record(anyProperty, ff.f)
+			record(anyProperty, ff.f.loosen())
 		}
 		record(ff.name, ff.f)
 	}
@@ -377,7 +382,7 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		} else {
 			o = o.withField(to.field, f, true)
 			if to.value == theObject && a.eng.prog.opaque(c.class) {
-				o = o.withField(anyProperty, f, true)
+				o = o.withField(anyProperty, f.loosen(), true)
 			}
 		}
 		outputs[to.value] = o
@@ -426,7 +431,10 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 			// a method that was only guessed does not move them around.
 			f = a.writtenTo(e, c.on, m.from.field)
 		}
-		arrive(m.to, keep(f, m.kinds))
+		if f = keep(f, m.kinds); m.loose {
+			f = f.loosen()
+		}
+		arrive(m.to, f)
 	}
 	for _, to := range order {
 		put(to, arrived[to])

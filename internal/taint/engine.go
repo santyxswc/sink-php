@@ -449,20 +449,37 @@ func (k *kept) read(name string, known bool) fact {
 		return nil
 	}
 	if known {
-		out := k.whole
+		out := k.whole.under(name)
 		for base, ok := outer(name); ok; base, ok = outer(base) {
-			out = join(out, k.fields[base])
+			out = join(out, k.fields[base].under(below(name, depth(base))))
 		}
 		for _, n := range sortedKeys(k.fields) {
-			if within(n, name) {
+			switch {
+			case n == name:
 				out = join(out, k.fields[n])
+			case within(n, name):
+				out = join(out, k.fields[n].loosen())
 			}
 		}
 		return out
 	}
 	out := k.whole
 	for _, n := range sortedKeys(k.fields) {
-		out = join(out, k.fields[n])
+		out = join(out, k.fields[n].loosen())
+	}
+	return out
+}
+
+// inside returns what is kept at a name and in it, and only there.
+func (k *kept) inside(name string) fact {
+	if k == nil || name == "" {
+		return nil
+	}
+	var out fact
+	for _, n := range sortedKeys(k.fields) {
+		if within(n, name) {
+			out = join(out, k.fields[n].loosen())
+		}
 	}
 	return out
 }

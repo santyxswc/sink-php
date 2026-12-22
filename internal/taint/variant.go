@@ -8,6 +8,7 @@
 package taint
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,10 +19,16 @@ import (
 // on its own. Calls with further ones use the summary for any argument.
 const maxVariants = 32
 
+// maxNamed bounds the ones that tell the names of elements apart. A program
+// gets the parameters of its requests through one small function, and there
+// are many of them.
+const maxNamed = 256
+
 // choice is a parameter whose value is worth knowing, or only its type.
 type choice struct {
 	param    int
 	typeOnly bool
+	keyOnly  bool // it only picks an element of an array
 }
 
 // switchesOf returns the parameters of a function whose value is worth knowing:
@@ -35,7 +42,7 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 	if len(fn.Params) == 0 || fn.Kind == ir.FuncMain {
 		return nil
 	}
-	const passedOn, byType, byValue = 1, 2, 3
+	const passedOn, byType, byKey, byValue = 1, 2, 3, 4
 	matters := map[cellID]int{}
 	need := func(v ir.Value, level int) bool {
 		p, ok := v.(ir.Place)
@@ -46,10 +53,13 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 		return true
 	}
 	shared := sharedArrays(fn)
+	for _, p := range fn.Params {
+		shared[p.Name] = true // check('id', $_GET)
+	}
 	keys := func(v ir.Value) {
 		if p, ok := v.(ir.Place); ok && (p.Root == ir.RootClass || shared[p.Name] && p.Root == ir.RootVar) {
 			for _, acc := range p.Path {
-				need(acc.Key, byValue)
+				need(acc.Key, byKey)
 			}
 		}
 	}
@@ -77,6 +87,9 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 				}
 				if calledFunction(in) == "settype" && len(in.Args) == 2 {
 					need(in.Args[1], byValue)
+				}
+				if name := calledFunction(in); (name == "preg_match" || name == "preg_replace") && len(in.Args) > 0 {
+					need(in.Args[0], byValue) // the expression says what is left
 				}
 				for _, v := range in.Args {
 					need(v, passedOn)
@@ -109,7 +122,7 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 			continue
 		}
 		if level > 0 && !p.ByRef && !p.Variadic {
-			switches = append(switches, choice{param: i, typeOnly: level == byType})
+			switches = append(switches, choice{param: i, typeOnly: level == byType, keyOnly: level == byKey})
 		}
 	}
 	return switches
@@ -224,6 +237,11 @@ func (a *analysis) literal(v ir.Value) (known, bool) {
 type request struct {
 	key    string // tells it from other sets
 	consts map[string]known
+
+	// general is the same set without the names of elements. A function
+	// that gets every parameter of a request by its name is called with too
+	// many of them; what else tells its calls apart counts for more.
+	general *request
 }
 
 // constants returns the constants a call gives to the parameters of a
@@ -244,9 +262,25 @@ func (a *analysis) constants(t *unit, in *ir.Instr) request {
 		}
 		given[params[0]] = v
 	}
+	r := a.given(t, given, true)
+	if r.key != "" && slices.ContainsFunc(t.switches, func(s choice) bool { return s.keyOnly }) {
+		if g := a.given(t, given, false); g.key != r.key {
+			r.general = &g
+		}
+	}
+	return r
+}
+
+// given makes the request for some arguments, with or without the names of
+// elements.
+func (a *analysis) given(t *unit, given map[int]ir.Value, names bool) request {
 	r := request{consts: map[string]known{}}
 	var key strings.Builder
 	for _, s := range t.switches {
+		if s.keyOnly && !names {
+			key.WriteString("?\x00")
+			continue
+		}
 		i := s.param
 		p := t.fn.Params[i]
 		var k known
@@ -283,7 +317,10 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 	if v, ok := t.variants[r.key]; ok {
 		return v
 	}
-	if len(t.variants) >= maxVariants {
+	if r.general != nil && t.named >= maxNamed {
+		return eng.variant(t, *r.general)
+	}
+	if r.general == nil && len(t.variants)-t.named >= maxVariants {
 		return t
 	}
 	fn := eng.prog.fold(t.source, r.consts)
@@ -297,5 +334,8 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 		t.variants = map[string]*unit{}
 	}
 	t.variants[r.key] = v
+	if r.general != nil {
+		t.named++
+	}
 	return v
 }

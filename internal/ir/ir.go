@@ -329,6 +329,10 @@ type File struct {
 	Functions []*Function // Functions[0] is the top-level code
 	Classes   []*Class
 
+	// Texts are the constants that const gives a text to, by name: "B", as
+	// it is without its namespace, or "A\C::B" for the one of a class.
+	Texts map[string]string
+
 	Lines        int
 	ErrorNodes   int // subtrees the parser could not understand
 	MissingNodes int // tokens the parser had to invent to recover

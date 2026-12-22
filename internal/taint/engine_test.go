@@ -224,7 +224,7 @@ func TestValidationGuards(t *testing.T) {
 		{"or of failed checks, then exit", "$a = $_GET['a'];\n$b = $_GET['b'];\nif (!is_numeric($a) || !ctype_alnum($b)) {\n  return;\n}\necho $a, $b;", nil},
 		{"a new value forgets the check", "$id = $_GET['id'];\nif (is_numeric($id)) {\n  $id = $_GET['other'];\n  echo $id;\n}", []string{at(5, xss)}},
 		{"a check before a loop that rewrites", "$v = $_GET['v'];\nif (!is_numeric($v)) {\n  exit;\n}\nwhile ($c) {\n  echo $v;\n  $v = $_GET['w'];\n}", []string{at(7, xss)}},
-		{"the copy made after the check is clean", "$id = $_GET['id'];\n$raw = $id;\nif (is_numeric($id)) {\n  $n = $id;\n  echo $n;\n  echo $raw;\n}", []string{at(7, xss)}},
+		{"copies made before and after the check are clean", "$id = $_GET['id'];\n$raw = $id;\nif (is_numeric($id)) {\n  $n = $id;\n  echo $n;\n  echo $raw;\n}", nil},
 		{"element of a source", "if (isset($_GET['n']) && is_numeric($_GET['n'])) {\n  echo $_GET['n'];\n  echo $_GET['m'];\n}", []string{at(4, xss)}},
 		{"allow-list", "$pages = ['home', 'about'];\n$p = $_GET['p'];\nif (in_array($p, $pages)) {\n  include \"pages/$p.php\";\n}", nil},
 		{"allow-list chosen by the request", "$p = $_GET['p'];\nif (in_array($p, $_POST['pages'])) {\n  echo $p;\n}", []string{at(4, xss)}},

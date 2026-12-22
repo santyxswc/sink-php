@@ -74,6 +74,10 @@ type summary struct {
 	// nil when the function was never seen to return.
 	answers []answer
 
+	// passed are the elements and properties of the parameters that have
+	// passed a check whenever the function returns.
+	passed []passedPlace
+
 	// inert is set when the response always has a type that is not read as
 	// HTML once the function returns. resets is set when the function may
 	// give it another type at some point, so that what it prints counts
@@ -84,7 +88,7 @@ type summary struct {
 // equal reports whether two summaries tell callers the same thing. Traces
 // are not compared: they explain a flow, they do not change it.
 func (s *summary) equal(o *summary) bool {
-	return slices.Equal(s.moves, o.moves) && slices.Equal(s.answers, o.answers) && s.inert == o.inert && s.resets == o.resets &&
+	return slices.Equal(s.moves, o.moves) && slices.Equal(s.answers, o.answers) && slices.EqualFunc(s.passed, o.passed, samePassed) && s.inert == o.inert && s.resets == o.resets &&
 		slices.EqualFunc(s.gifts, o.gifts, func(a, b gift) bool { return a.to == b.to && sameTaint(a.f, b.f) }) &&
 		slices.EqualFunc(s.drains, o.drains, func(a, b drain) bool { return a.from == b.from && sameSinks(a.sinks, b.sinks) })
 }

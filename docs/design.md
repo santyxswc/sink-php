@@ -1120,6 +1120,16 @@ The class of a receiver is known when it is `$this`, a variable that only ever h
 
 **Groups of a match.** `preg_match('/^(\d+)-(.*)$/', $x, $m)` fills `$m` with one text for each group. When the pattern is a constant, the code (`internal/taint/capture.go`) reads what each group can hold: `$m[1]` is only digits and is clean, `$m[2]` and the whole match `$m[0]` keep the taint. A pattern with something the reader does not follow (named groups, references, inline options) leaves everything in `$m` tainted, as before.
 
+**Empty values.** On the ways where `empty($x)`, `!$x`, `!isset($x)` or `$x == ''` holds, `$x` is clean: `""`, `"0"`, `0`, `false`, `null` and `[]` do no harm.
+
+**Checks on a copy.** After `$v = $_GET['id']`, a check on one of them counts for the other until either is written. The state keeps, for each such pair, whether "what `$v` passes, `$_GET['id']` passes" holds. It also holds where `$_GET['id']` is not set, so `$v = null; if (isset($_GET['id'])) { $v = $_GET['id']; }` keeps it after the two ways join. The code is `internal/taint/copy.go`.
+
+**Loops that stop.** `foreach ($ids as $id) { if (!ctype_digit($id)) { exit; } }` checks every element of `$ids`. A pair of the element and the array says what the elements seen so far have passed, and it is read where the loop ends by itself; a `break` leaves by another way. Only the elements are taken as checked, not the keys, while the array stays in the same variable. A copy of the array, or what a function returns, is taken as clean as a whole.
+
+**Checks by name.** The summary of a function says which elements of its parameters every return has seen checked. With the function analyzed for each name it is given, `check('id', $_GET, '/^\d+$/')` makes `$_GET['id']` clean and no other. A function is analyzed for up to 256 names. After that, the calls are told apart by the rest of their constants only.
+
+**Patterns in constants.** A constant of the program that holds a regular expression, declared with `define()` or `const`, is written where it is used. Other constants are not: many are settings, and `define('DB', 'mysql')` must not turn the code for other databases into code that never runs. A constant with two values is not used either.
+
 **Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
 
 **Loops that rewrite an array.** The code is `internal/taint/loop.go`. After this loop, `$ids` holds numbers:

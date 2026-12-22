@@ -34,6 +34,7 @@ type unit struct {
 	// variants and the parameters worth knowing.
 	base     *unit
 	variants map[string]*unit
+	named    int // the variants for the name of an element
 	switches []choice
 	study    sync.Once
 
@@ -111,6 +112,8 @@ type program struct {
 	heirs     map[string][]string // the classes of the program that inherit from a class, of the program or not
 	opaques   map[string]bool     // the opaque classes (see object.go)
 	fixed     map[string]bool     // properties that an opaque class declares
+
+	patterns map[string]string // the constants that hold a regular expression, by name (see pattern.go)
 
 	refs      references      // the arguments that calls may change
 	globals   map[string]bool // the global variables that functions write

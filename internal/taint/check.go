@@ -95,6 +95,7 @@ func behind(blk *ir.Block, temp int) (def int, holds bool) {
 
 // answers records what one return says about the parameters.
 func (a *analysis) answers(e *env, blk *ir.Block) {
+	a.passes(e, a.answered == nil)
 	if a.answered == nil {
 		a.answered = make([]answer, len(a.fn.Params))
 	}
@@ -134,6 +135,7 @@ func (a *analysis) answers(e *env, blk *ir.Block) {
 					left = anyForm(it.kinds)
 				}
 			}
+			left &^= a.elements(e, ir.Var(p.Name))
 		}
 		w := answer{left, left}
 		for _, r := range checks {
@@ -201,6 +203,69 @@ func (a *analysis) accepted(in *ir.Instr) []refinement {
 		if kinds := a.all &^ answersFor(targets, in.Call, j).either(); kinds != 0 {
 			out = append(out, refinement{place: p, kinds: kinds, span: in.Span})
 		}
+		out = append(out, passedTo(targets, in, j, p)...)
+	}
+	return out
+}
+
+// passedPlace is an element or a property of a parameter, with the kinds that
+// a check has ruled out.
+type passedPlace struct {
+	param int
+	path  []ir.Accessor
+	name  string // the path as text
+	kinds Kinds
+}
+
+// samePassed compares two of them.
+func samePassed(a, b passedPlace) bool {
+	return a.param == b.param && a.name == b.name && a.kinds == b.kinds
+}
+
+// passes keeps, of the elements of the parameters, the ones that one more
+// return has seen checked: check('id', $_GET) says something about
+// $_GET['id'] when no way through it leaves that out.
+func (a *analysis) passes(e *env, first bool) {
+	if first {
+		for _, key := range sortedKeys(a.checkedPlaces) {
+			place := a.checkedPlaces[key]
+			for i, p := range a.fn.Params {
+				if place.Root == ir.RootVar && place.Name == p.Name && !p.ByRef && !p.Variadic && !a.reassigned[p.Name] {
+					a.passedBy = append(a.passedBy, passedPlace{param: i, path: place.Path, name: key, kinds: a.all})
+				}
+			}
+		}
+	}
+	a.passedBy = slices.DeleteFunc(a.passedBy, func(p passedPlace) bool {
+		place := a.checkedPlaces[p.name]
+		return a.all&^(guardKinds(e.m[p.name])|a.elements(e, place)) != 0
+	})
+}
+
+// passedTo returns what a call has checked of the elements of argument j.
+func passedTo(targets []*unit, in *ir.Instr, j int, arg ir.Place) (out []refinement) {
+	for i, t := range targets {
+		params := bind(t.fn, in.Call, j)
+		if len(params) != 1 || spread(in.Call, j) || t.fn.Generator {
+			return nil
+		}
+		var own []refinement
+		for _, p := range t.sum.passed {
+			if p.param == params[0] {
+				place := arg
+				for _, acc := range p.path {
+					place = place.With(acc)
+				}
+				own = append(own, refinement{place: place, kinds: p.kinds, span: in.Span})
+			}
+		}
+		if i == 0 {
+			out = own
+			continue
+		}
+		out = slices.DeleteFunc(out, func(r refinement) bool {
+			return !slices.ContainsFunc(own, func(o refinement) bool { return samePlace(o.place, r.place) })
+		})
 	}
 	return out
 }

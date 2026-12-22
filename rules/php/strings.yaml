@@ -186,6 +186,62 @@ sanitizers:
     function: base64_encode
     removes: [sql, html, shell, unserialize]
 
+  # What these return is a count or a status, whatever they are given.
+  - id: php.imagejpeg
+    function: imagejpeg
+    removes: all
+  - id: php.imagepng
+    function: imagepng
+    removes: all
+  - id: php.imagegif
+    function: imagegif
+    removes: all
+  - id: php.imagewebp
+    function: imagewebp
+    removes: all
+  - id: php.imageavif
+    function: imageavif
+    removes: all
+  - id: php.imagebmp
+    function: imagebmp
+    removes: all
+  - id: php.imagegd
+    function: imagegd
+    removes: all
+  - id: php.imagegd2
+    function: imagegd2
+    removes: all
+  - id: php.filemtime
+    function: filemtime
+    removes: all
+  - id: php.fwrite
+    function: fwrite
+    removes: all
+  - id: php.fputs
+    function: fputs
+    removes: all
+  - id: php.fclose
+    function: fclose
+    removes: all
+  - id: php.fputcsv
+    function: fputcsv
+    removes: all
+  - id: php.ftruncate
+    function: ftruncate
+    removes: all
+  - id: php.setcookie
+    function: setcookie
+    removes: all
+  - id: php.mail
+    function: mail
+    removes: all
+  - id: php.checkdate
+    function: checkdate
+    removes: all
+  - id: php.session-start
+    function: session_start
+    removes: all
+
 propagators:
   # Functions that fill a variable passed by reference with pieces of the
   # text they were given.

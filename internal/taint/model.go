@@ -113,6 +113,11 @@ type Sink struct {
 	Arg     Position // PosArg or PosAllArgs
 	Param   string   // parameter name, so a named argument is recognized; may be empty
 	Kind    Kinds    // exactly one bit
+
+	// Unless is the argument that, given as a literal true, makes the
+	// function return its text instead of printing it, as the second one of
+	// print_r. It is counted from 1; 0 means there is none.
+	Unless int
 }
 
 // Flow says how taint moves through a call: from one position to another,

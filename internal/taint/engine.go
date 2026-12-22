@@ -21,14 +21,12 @@ import (
 // the fixpoint over the whole program terminate.
 type summary struct {
 	paramToReturn []Kinds // kinds of parameter i that survive to the return value
-	paramToThis   []Kinds // kinds of parameter i that end up stored in $this
-	thisToReturn  Kinds   // kinds of $this that survive to the return value
 
 	returnSource fact // taint the function returns on its own, from a source inside it
-	thisSource   fact // taint the function stores in $this on its own
 
 	paramSinks [][]sinkReach // sinks that parameter i reaches
-	thisSinks  []sinkReach   // sinks that $this reaches
+
+	object objectFlow // what a method does with $this
 }
 
 // sinkReach says that an input of a function reaches a sink inside it, or
@@ -58,16 +56,13 @@ func param(table []Kinds, i int) Kinds {
 // equal reports whether two summaries tell callers the same thing. Traces
 // are not compared: they explain a flow, they do not change it.
 func (s *summary) equal(o *summary) bool {
-	if s.thisToReturn != o.thisToReturn ||
-		s.returnSource.kindsOf(labelSource) != o.returnSource.kindsOf(labelSource) ||
-		s.thisSource.kindsOf(labelSource) != o.thisSource.kindsOf(labelSource) ||
-		!sameSinks(s.thisSinks, o.thisSinks) {
+	if s.returnSource.kindsOf(labelSource) != o.returnSource.kindsOf(labelSource) || !s.object.equal(&o.object) {
 		return false
 	}
-	n := max(len(s.paramToReturn), len(o.paramToReturn), len(s.paramToThis), len(o.paramToThis),
+	n := max(len(s.paramToReturn), len(o.paramToReturn),
 		len(s.paramSinks), len(o.paramSinks))
 	for i := range n {
-		if param(s.paramToReturn, i) != param(o.paramToReturn, i) || param(s.paramToThis, i) != param(o.paramToThis, i) {
+		if param(s.paramToReturn, i) != param(o.paramToReturn, i) {
 			return false
 		}
 		var a, b []sinkReach
@@ -128,6 +123,11 @@ type Engine struct {
 	model *Model
 	prog  *program
 
+	// props are the properties of objects that have a label, in the order
+	// they were met (see object.go).
+	props      []string
+	propLabels map[string]int
+
 	sourceVars  map[string][]*Source // several sources may name one variable, each with its keys
 	sourceCalls map[matchKey][]*Source
 	sinks       map[matchKey][]*Sink
@@ -173,6 +173,7 @@ func Analyze(ctx context.Context, model *Model, files []*ir.File) ([]domain.Find
 		ctx:         ctx,
 		model:       model,
 		prog:        newProgram(files),
+		propLabels:  map[string]int{},
 		sourceVars:  map[string][]*Source{},
 		sourceCalls: map[matchKey][]*Source{},
 		sinks:       map[matchKey][]*Sink{},

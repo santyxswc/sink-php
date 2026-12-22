@@ -435,8 +435,9 @@ Termination needs a join that is monotone over a lattice of finite height. As a 
 | `labelSource` | Real taint: data read from a source of the model. |
 | `labelThis` | `$this` on entry to the function being analyzed. |
 | `labelParam + i` | Parameter `i` on entry. |
+| below zero | One property of `$this` on entry. |
 
-The last two are symbolic. They stand for "whatever the caller passes" and exist to build the summary of the function ([Calls and summaries](#calls-and-summaries)). Only `labelSource` items become findings.
+The last three are symbolic. They stand for "whatever the caller passes" and exist to build the summary of the function ([Calls and summaries](#calls-and-summaries)). Only `labelSource` items become findings.
 
 **Origins.** An origin is the file and span of the instruction that read the source, plus, inside an included file, the code that included it ([Includes and globals](#includes-and-globals)). Real taint from two origins stays in two items, so a sink that two sources reach is reported once for each. Two sources read by the same instruction share an origin and are one item: `echo $_GET['a'], $_GET['b']` gives one finding, which names the first.
 
@@ -963,18 +964,38 @@ The trace of a finding that crosses a call has no step for the placement.
 | Field | Meaning |
 | --- | --- |
 | `paramToReturn[i]` | The kinds of parameter `i` that reach the return value. |
-| `thisToReturn` | The kinds of `$this` that reach the return value. |
-| `paramToThis[i]` | The kinds of parameter `i` that end up stored in `$this`. |
-| `returnSource`, `thisSource` | Real taint the function returns, or stores in `$this`, on its own. |
-| `paramSinks[i]`, `thisSinks` | The sinks that parameter `i`, or `$this`, reaches, with the trace from the entry of the function to the sink. A sink inside a callee is included. |
+| `returnSource` | Real taint the function returns on its own. |
+| `paramSinks[i]` | The sinks that parameter `i` reaches, with the trace from the entry of the function to the sink. A sink inside a callee is included. |
+| `object` | What the method does with `$this`, property by property: `toReturn[p]`, the kinds of property `p` that reach the return value; `fromParam[i][p]`, the kinds of parameter `i` that end up in `p`; `between[p][q]`, the kinds of `p` that end up in `q`; `source[p]`, real taint the method stores in `p`; and `sinks[p]`, the sinks that `p` reaches. |
 
-`return` and `yield` count as returning. `$this` is read at every `return` and `throw`. Fields of `$this` are not told apart in a summary: a method sees the object as a whole, and a caller passes the flat taint of the receiver.
+`return` and `yield` count as returning. `$this` is read at every `return` and `throw`.
+
+**Properties.** The code is `internal/taint/object.go`. On entry `$this` carries `labelThis`. Reading `$this->name` turns it into a label of that property, so the summary says which property a sink or a result depends on. The empty name stands for the object as a whole: a property chosen at run time (`$this->$k`), a loop over the object, or the object passed on. A caller reads and writes the same properties of the receiver, so what `assign_vars()` stores in `$this->vars` does not come out of `$this->files`:
+
+```php
+<?php
+class Template {
+  function assign($k, $v) { $this->vars[$k] = $v; }
+  function load($h) { return file_get_contents($this->files[$h]); }
+  function show($k) { echo $this->vars[$k]; }
+}
+$t = new Template;
+$t->assign('name', $_GET['name']);
+$t->load('index');
+$t->show('name');
+```
+
+Only the `echo` is reported. Three things keep an object whole:
+
+* A class with `__get()` or `offsetGet()`, its own or inherited: reading `$o->name` runs code that may return any property.
+* An object held in a property, an element of an array or the session: fields are told apart one level deep, so `$this->db->a` and `$this->db->b` are both `$this->db`.
+* An object that a function returns or receives as a parameter. Its properties are told apart again inside its own methods, but the caller hands over their joined taint.
 
 **Applying a summary.** At a call, for each target function:
 
-* The result holds `returnSource`, the kinds of the receiver allowed by `thisToReturn`, and, for each argument bound to a parameter, the kinds allowed by `paramToReturn`. Each part gets a `returned by` step.
-* Each argument is checked against the sinks of the parameter it is bound to, and the receiver against `thisSinks`. A tainted value that reaches one is a finding when its taint is real, or a sink in the summary of the caller when it carries a label.
-* What the callee stores in `$this` (`thisSource` and `paramToThis`) is written to the receiver with a weak write, with the step `stored in the object by`.
+* The result holds `returnSource`, the kinds of each property of the receiver allowed by `toReturn`, and, for each argument bound to a parameter, the kinds allowed by `paramToReturn`. Each part gets a `returned by` step.
+* Each argument is checked against the sinks of the parameter it is bound to, and each property of the receiver against `sinks`. A tainted value that reaches one is a finding when its taint is real, or a sink in the summary of the caller when it carries a label.
+* What the callee stores in `$this` (`source`, `fromParam` and `between`) is written to the same properties of the receiver with a weak write, with the step `stored in the object by`.
 * For `new C(...)`, the value of the call is what the constructor stored. A class of the program without a constructor gives clean data.
 
 **Binding arguments to parameters.** A named argument goes to the parameter of that name. A positional argument goes to the parameter at its position, or to the variadic parameter if it is past the last one. An unpacked argument may fill every parameter from its position on.

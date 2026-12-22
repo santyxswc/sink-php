@@ -66,6 +66,7 @@ type program struct {
 	sortedPaths []string
 
 	ancestors map[string][]string // memo of ancestorsOf
+	opaques   map[string]bool     // memo of opaque
 }
 
 // normName returns a function or class name the way the index stores it.
@@ -89,6 +90,7 @@ func newProgram(files []*ir.File) *program {
 		classes:   map[string][]*classInfo{},
 		methods:   map[string][]*unit{},
 		ancestors: map[string][]string{},
+		opaques:   map[string]bool{},
 		paths:     make(map[string]*ir.File, len(files)),
 	}
 	for _, file := range files {

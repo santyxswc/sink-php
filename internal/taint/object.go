@@ -127,11 +127,71 @@ func (p *program) opaque(class string) bool {
 	return known
 }
 
+// anyProperty is the field where an object of an opaque class also keeps
+// what is in each of its properties, for the reads that run its code.
+const anyProperty = "->*"
+
+// declares reports whether a class or one it inherits from declares a
+// property. PHP runs __get() only for the ones that are not declared.
+func (p *program) declares(class, name string) bool {
+	for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
+		for _, info := range p.classes[c] {
+			for _, prop := range info.decl.Props {
+				if prop.Name == name && !prop.Static {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// magic returns the field to read besides the one named, when reading it
+// may run __get() or offsetGet() of an object: a property that no opaque
+// class of the program declares, or an element. It is empty otherwise.
+func (p *program) magic(field string) string {
+	base, last := "", field
+	if b, ok := outer(field); ok {
+		base, last = b+nested, field[len(b)+len(nested):]
+	}
+	name, isProp := strings.CutPrefix(last, "->")
+	if isProp {
+		if p.fixed == nil {
+			p.fixed = map[string]bool{}
+			for class, infos := range p.classes {
+				if !p.opaque(class) {
+					continue
+				}
+				for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
+					infos = append(infos[:len(infos):len(infos)], p.classes[c]...)
+				}
+				for _, info := range infos {
+					for _, prop := range info.decl.Props {
+						p.fixed[prop.Name] = true
+					}
+				}
+			}
+		}
+		if p.fixed[name] {
+			return ""
+		}
+	}
+	return base + anyProperty
+}
+
+// hides reports whether reading a property of $this inside its class may
+// return what another property holds.
+func (a *analysis) hides(prop string) bool {
+	class := normName(a.fn.Class)
+	first, _ := outer(prop)
+	return a.eng.prog.opaque(class) && !a.eng.prog.declares(class, strings.TrimPrefix(first, "->"))
+}
+
 // own narrows the taint of $this as a whole, read through one property, to
 // the label of that property.
 func (a *analysis) own(p ir.Place, prop string, whole fact) fact {
 	if p.Root != ir.RootVar || p.Name != "this" || !strings.HasPrefix(prop, "->") || !a.hasThis() ||
-		whole.count(labelThis) == 0 || a.eng.prog.opaque(normName(a.fn.Class)) {
+		whole.count(labelThis) == 0 || a.hides(prop) {
 		return whole
 	}
 	out := make(fact, 0, len(whole))
@@ -293,8 +353,12 @@ func (a *analysis) leaveObject(e *env) {
 	this := ir.Var("this")
 	c := a.cellOf(e, this)
 	opaque := a.eng.prog.opaque(normName(a.fn.Class))
-	record := func(prop string, f fact) {
-		if opaque || !strings.HasPrefix(prop, "->") {
+	var record func(prop string, f fact)
+	record = func(prop string, f fact) {
+		if opaque && prop != wholeObject && prop != anyProperty {
+			record(anyProperty, f)
+		}
+		if !strings.HasPrefix(prop, "->") {
 			prop = wholeObject
 		}
 		flow := &a.sum.object

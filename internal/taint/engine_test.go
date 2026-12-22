@@ -836,6 +836,8 @@ func TestPropertiesAreToldApart(t *testing.T) {
 		{"every property read", class(set+"function show() { foreach ($this as $v) { echo $v; } }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();", []string{at(4, xss)}},
 		{"an element of an array in a property", class("function set($k, $v) { $this->vars[$k] = $v; }\nfunction show() { echo $this->vars['t']; }\nfunction load() { include $this->files['t']; }") + "$p = new Page;\n$p->set('t', $_GET['t']);\n$p->show();\n$p->load();", []string{at(4, xss)}},
 		{"a magic getter", class("function set($v) { $this->data = $v; }\nfunction __get($k) { return $this->data; }\nfunction show() { echo $this->title; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();\necho $p->name;", []string{at(5, xss), at(10, xss)}},
+		{"a magic getter and a declared property", class("private $file;\nfunction set($v) { $this->data = $v; }\nfunction __get($k) { return $this->data; }\nfunction show() { echo $this->file; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();", nil},
+		{"a declared property, set, with a magic getter", class("private $file;\nfunction set($v) { $this->file = $v; }\nfunction __get($k) { return $this->$k; }\nfunction show() { echo $this->file; }") + "$p = new Page;\n$p->set($_GET['t']);\n$p->show();\necho $p->name;", []string{at(6, xss), at(11, xss)}},
 		{"array access", class("function set($v) { $this->data = $v; }\nfunction offsetGet($k) { return $this->data; }") + "$p = new Page;\n$p->set($_GET['t']);\necho $p['name'];", []string{at(8, xss)}},
 		{"a magic getter in a subclass", class("function set($v) { $this->data = $v; }") + "class Sub extends Page { function __get($k) { return $this->data; } }\n$p = new Sub;\n$p->set($_GET['t']);\necho $p->name;", []string{at(8, xss)}},
 		{"calls in a chain", class("function set($v) { $this->title = $v; return $this; }\nfunction show() { echo $this->title; }") + "(new Page)->set($_GET['t'])->show();", []string{at(4, xss)}},
@@ -872,4 +874,28 @@ func TestCellsFoldNestedFieldsFirst(t *testing.T) {
 	}
 	src += "}\n}\n$a['clean'] = 1;\n$a['page'] = new Page;\n$a['page']->fill($_GET['t']);\necho $a['clean'];\necho $a['page']->p19;"
 	run(t, []testCase{{"twenty properties", src, []string{at(30, xss)}}})
+}
+
+func TestConstantArguments(t *testing.T) {
+	raw := "function esc($v, $raw = false) {\nif ($raw) { return $v; }\nreturn htmlspecialchars($v);\n}\n"
+	typed := "function get($v, $type) {\nswitch ($type) {\ncase 'int': return (int) $v;\ncase 'html': return $v;\n}\nreturn htmlspecialchars($v);\n}\n"
+	run(t, []testCase{
+		{"the default", raw + "echo esc($_GET['a']);", nil},
+		{"the same value given", raw + "echo esc($_GET['a'], false);", nil},
+		{"the other value", raw + "echo esc($_GET['a'], true);", []string{at(6, xss)}},
+		{"a value not known", raw + "echo esc($_GET['a'], $x);", []string{at(6, xss)}},
+		{"a named argument", raw + "echo esc(raw: true, v: $_GET['a']);", []string{at(6, xss)}},
+		{"an unpacked argument", raw + "echo esc($_GET['a'], ...$rest);", []string{at(6, xss)}},
+		{"a case", typed + "echo get($_GET['a'], 'int');", nil},
+		{"another case", typed + "echo get($_GET['a'], 'html');", []string{at(9, xss)}},
+		{"no case", typed + "echo get($_GET['a'], 'text');", nil},
+		{"passed on", raw + "function twice($v, $raw = false) { return esc($v, $raw); }\necho twice($_GET['a']);\necho twice($_GET['b'], true);", []string{at(8, xss)}},
+		{"passed on without a test of its own", raw + "function wrap($v) { return esc($v, true); }\necho wrap($_GET['a']);", []string{at(7, xss)}},
+		{"the parameter changes", "function esc($v, $raw = false) {\n$raw = $GLOBALS['raw'];\nif ($raw) { return $v; }\nreturn 1;\n}\necho esc($_GET['a']);", []string{at(7, xss)}},
+		{"changed through a reference", "function esc($v, $raw = false) {\n$r = &$raw;\n$r = true;\nif ($raw) { return $v; }\nreturn 1;\n}\necho esc($_GET['a']);", []string{at(8, xss)}},
+		{"a sink behind the switch", "function out($v, $print = true) {\nif ($print === true) { echo $v; }\nreturn 1;\n}\nout($_GET['a'], false);\nout($_GET['b']);", []string{at(3, xss)}},
+		{"a loose comparison of two types", "function f($v, $n = 0) {\nif ($n == '') { return $v; }\nreturn 1;\n}\necho f($_GET['a']);", []string{at(6, xss)}},
+		{"a method", "class A {\nfunction esc($v, $raw = false) { if (!$raw) { return 1; } return $v; }\n}\n$a = new A;\necho $a->esc($_GET['a']);\necho $a->esc($_GET['b'], true);", []string{at(7, xss)}},
+		{"a source inside the function", "function f($raw = false) {\nif ($raw) { echo $_GET['a']; }\n}\nf();", []string{at(3, xss)}},
+	})
 }

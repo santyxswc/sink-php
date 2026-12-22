@@ -87,7 +87,7 @@ Hay que leerlas con cuidado:
 - DVWA es la aplicación contra la que `sink-php` se fue mejorando, versión tras versión. La primera ejecución encontró 16 de las 25 debilidades intencionales; esta encuentra 22. Las otras dos herramientas corrieron con su configuración por defecto y no tuvieron esa oportunidad.
 - Tres de las ubicaciones las encontró Psalm primero. El modelo que las cubre se escribió después de verlo.
 - DVWA es PHP de estilo antiguo, sin framework ni autoloader, y eso perjudica a Psalm más que un proyecto moderno.
-- En proyectos reales grandes el resultado es mucho peor. `sink-php` 0.5.0 reporta 1459 hallazgos en TorrentPier 2.8.8 y 721 en Admidio 5.0.8. En una muestra al azar de 30 de cada uno, leída a mano, ninguno era un verdadero positivo. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Distinguir las propiedades baja las cifras a 436 y 308, y [las otras causas](evaluation.md#large-real-projects) siguen abiertas.
+- En proyectos reales grandes el resultado es mucho peor. `sink-php` 0.5.0 reporta 1459 hallazgos en TorrentPier 2.8.8 y 721 en Admidio 5.0.8. En una muestra al azar de 30 de cada uno, leída a mano, ninguno era un verdadero positivo. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Distinguir las propiedades, y mirar las constantes con las que se llama a una función, baja las cifras a 310 y 254, y [las otras causas](evaluation.md#large-real-projects) siguen abiertas.
 
 El framework Laravel es la comprobación en sentido contrario: 3214 archivos de código sin fallas intencionales, y 0 hallazgos.
 

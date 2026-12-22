@@ -261,6 +261,7 @@ type Param struct {
 	Type     string // as written; empty when absent
 	Class    string // resolved class name when the type is one class, as in "Foo $x" or "?Foo $x"
 	Promoted bool   // constructor promotion: also assigned to $this->Name on entry
+	Default  *Const // the default value when it is a literal; nil when absent or computed
 }
 
 // Capture is a variable a closure takes from the scope that creates it.

@@ -990,7 +990,7 @@ $t->show('name');
 
 Only the `echo` is reported. Three things keep an object whole:
 
-* A class with `__get()` or `offsetGet()`, its own or inherited: reading `$o->name` runs code that may return any property.
+* A class with `__get()` or `offsetGet()`, its own or inherited, for the reads that run them. PHP calls `__get()` only for a property that is not declared, so declared ones are still told apart. Any other property, and any element, may return what every property holds.
 * An object more than one level inside another: `$this->db->a` and `$this->db->b` are told apart, `$this->app->db->a` and `$this->app->db->b` are both `$this->app->db`.
 * An object that a function returns or receives as a parameter. Its properties are told apart again inside its own methods, but the caller hands over their joined taint.
 
@@ -1000,6 +1000,22 @@ Only the `echo` is reported. Three things keep an object whole:
 * Each argument is checked against the sinks of the parameter it is bound to, and each property of the receiver against `sinks`. A tainted value that reaches one is a finding when its taint is real, or a sink in the summary of the caller when it carries a label.
 * What the callee stores in `$this` (`source`, `fromParam` and `between`) is written to the same properties of the receiver with a weak write, with the step `stored in the object by`.
 * For `new C(...)`, the value of the call is what the constructor stored. A class of the program without a constructor gives clean data.
+
+**Constant arguments.** The code is `internal/taint/variant.go`. A parameter often picks a branch:
+
+```php
+<?php
+function esc($v, $raw = false) {
+  if ($raw) { return $v; }
+  return htmlspecialchars($v);
+}
+echo esc($_GET['a']);
+echo esc($_GET['b'], true);
+```
+
+One summary for both calls would say that `$v` comes back as it was. When a call gives such a parameter a literal, or leaves out one with a literal default, it uses a summary of the function with the branches those constants decide turned into jumps. Only the second `echo` is reported. A condition is decided when it is the parameter itself, its negation, or a comparison (`==`, `===`, `!=`, `!==`, a `case`) with a literal whose result is certain; `0 == ''` depends on the version of PHP and is not. A parameter that the function assigns, captures or takes a reference to is not considered. A function that passes the parameter on hands the constant to its callee.
+
+A function has at most 16 such summaries; later calls use the general one. They only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
 
 **Binding arguments to parameters.** A named argument goes to the parameter of that name. A positional argument goes to the parameter at its position, or to the variadic parameter if it is past the last one. An unpacked argument may fill every parameter from its position on.
 

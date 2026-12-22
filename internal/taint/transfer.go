@@ -497,6 +497,9 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		known := name != ""
 		what := "`" + shown(p) + "`"
 		before := a.eng.stored[p.Name].read(name, known)
+		if known {
+			before = join(before, a.eng.stored[p.Name].read(a.eng.prog.magic(name), true))
+		}
 		c.whole = join(c.whole, before.step(a.path, span, "read back from "+what+", where an earlier request kept it"))
 	}
 	if kinds := a.objectSource(p); kinds != 0 {
@@ -509,7 +512,14 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		return c.flat()
 	}
 	if name, _ := fieldPath(p.Path); name != "" {
-		return join(a.own(p, name, c.whole), c.field(name))
+		if p.Root == ir.RootVar && p.Name == "this" && a.hasThis() && strings.HasPrefix(name, "->") && a.hides(name) {
+			return c.flat()
+		}
+		f := join(a.own(p, name, c.whole), c.field(name))
+		if any := a.eng.prog.magic(name); any != "" {
+			f = join(f, c.field(any))
+		}
+		return f
 	}
 	return c.flat()
 }
@@ -1338,6 +1348,7 @@ func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
 // and returns the taint of the value of the call. For a constructor it
 // returns the object instead.
 func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, class, desc string, reached *Kinds) (out fact, object cell) {
+	t = a.variant(t, in)
 	if t.dependents == nil {
 		t.dependents = map[*unit]struct{}{}
 	}
@@ -1356,10 +1367,11 @@ func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, 
 	left := map[string]fact{}
 	leave := func(prop string, f fact) {
 		if len(f) > 0 {
-			if a.eng.prog.opaque(class) {
-				prop = wholeObject
+			f = f.step(a.path, in.Span, stored)
+			left[prop] = join(left[prop], f)
+			if prop != wholeObject && a.eng.prog.opaque(class) {
+				left[anyProperty] = join(left[anyProperty], f)
 			}
-			left[prop] = join(left[prop], f.step(a.path, in.Span, stored))
 		}
 	}
 	for _, prop := range sortedKeys(s.object.source) {

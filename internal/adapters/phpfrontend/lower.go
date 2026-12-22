@@ -519,6 +519,14 @@ func (l *lowerer) params(list *ts.Node) []ir.Param {
 			param.Type = l.text(t)
 			param.Class = l.typeClass(param.Type)
 		}
+		if d := p.ChildByFieldName("default_value"); d != nil {
+			switch l.kind(d) {
+			case "string", "encapsed_string", "integer", "boolean", "null":
+				if c, ok := l.expr(d).(ir.Const); ok {
+					param.Default = &c
+				}
+			}
+		}
 		name := l.child(&p, "name")
 		if name != nil && l.kind(name) == "by_ref" {
 			param.ByRef = true

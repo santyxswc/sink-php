@@ -1,0 +1,206 @@
+/*
+ * @file check.go
+ * @brief Validators written in the program: what the return of a function says about its arguments, whether it
+ * answers true or false, or throws for a value it does not accept.
+ * @author Santiago Caicedo
+ */
+
+package taint
+
+import (
+	"slices"
+
+	"github.com/santyxswc/sink-php/internal/ir"
+)
+
+// answer holds the kinds that may still be in the value given for a parameter
+// when the function returns something true, and when it returns something
+// false. A validator leaves none on one of the two, and a function that throws
+// for a bad value leaves none on both.
+type answer struct {
+	yes, no Kinds
+}
+
+// either returns what may be left whatever the function returns.
+func (w answer) either() Kinds { return w.yes | w.no }
+
+// anyForm returns the kinds of a set whether they are plain, escaped or bare.
+func anyForm(k Kinds) Kinds {
+	return (k | k>>escapedShift | k>>bareShift) & plainKinds
+}
+
+// splitReturns returns the function with "return m", where each way into the
+// block gives m its value, made one return for each: that is how "return a &&
+// b" is lowered, and it keeps the answer next to the check it comes from.
+func splitReturns(fn *ir.Function) *ir.Function {
+	out := fn
+	for r, blk := range fn.Blocks {
+		value, ok := blk.Term.Value.(ir.Place)
+		if blk.Term.Kind != ir.TermReturn || len(blk.Instrs) > 0 || !ok || value.Root != ir.RootMerge {
+			continue
+		}
+		for i, from := range fn.Blocks {
+			if from.Term.Kind != ir.TermJump || from.Term.Succs[0] != r || given(from, value) == nil {
+				continue
+			}
+			if out == fn {
+				clone := *fn
+				clone.Blocks = slices.Clone(fn.Blocks)
+				out = &clone
+			}
+			own := *from
+			own.Term = blk.Term
+			out.Blocks[i] = &own
+		}
+	}
+	return out
+}
+
+// given returns the last value that a block assigns to a merge local, or nil.
+func given(blk *ir.Block, p ir.Place) ir.Value {
+	for i := len(blk.Instrs) - 1; i >= 0; i-- {
+		in := &blk.Instrs[i]
+		if in.Dst == nil || in.Dst.Root != p.Root || in.Dst.ID != p.ID {
+			continue
+		}
+		if in.Op == ir.OpAssign && len(in.Dst.Path) == 0 {
+			return in.Args[0]
+		}
+		return nil
+	}
+	return nil
+}
+
+// behind follows a value back through negations and conversions to boolean,
+// inside a block. It returns the index of the instruction that computed it, or
+// -1, and whether the value is true when that instruction gives something true.
+func behind(blk *ir.Block, temp int) (def int, holds bool) {
+	holds = true
+	def = definition(blk, temp, len(blk.Instrs))
+	for n := 0; def >= 0 && n < maxNegations; n++ {
+		in := &blk.Instrs[def]
+		negated := in.Op == ir.OpUnary && in.Name == "!"
+		if !negated && (in.Op != ir.OpCast || in.Name != "bool") || len(in.Args) != 1 {
+			break
+		}
+		inner, ok := in.Args[0].(ir.Place)
+		if !ok || !inner.IsTemp() {
+			break
+		}
+		holds = holds != negated
+		def = definition(blk, inner.ID, def)
+	}
+	return def, holds
+}
+
+// answers records what one return says about the parameters.
+func (a *analysis) answers(e *env, blk *ir.Block) {
+	if a.answered == nil {
+		a.answered = make([]answer, len(a.fn.Params))
+	}
+	yes, no := true, true // what the function may be returning
+	var checks []refinement
+	value := blk.Term.Value
+	if p, ok := value.(ir.Place); ok && p.Root == ir.RootMerge {
+		value = given(blk, p)
+		if value == nil {
+			value = p
+		}
+	}
+	switch v := value.(type) {
+	case nil:
+		yes = false
+	case ir.Const:
+		if value, known := truth(v); known {
+			yes, no = value, !value
+		}
+	case ir.Place:
+		if !v.IsTemp() {
+			break
+		}
+		def, holds := behind(blk, v.ID)
+		if def < 0 {
+			break
+		}
+		checks = a.refinements(blk, def, holds)
+	}
+	for i, p := range a.fn.Params {
+		left := a.all
+		kept := !p.ByRef && !p.Variadic && !a.reassigned[p.Name] && !scalarType(p.Type)
+		if kept {
+			left = 0
+			for _, it := range e.m["$"+p.Name].whole {
+				if it.label == labelParam+i {
+					left = anyForm(it.kinds)
+				}
+			}
+		}
+		w := answer{left, left}
+		for _, r := range checks {
+			if !kept || !isVar(r.place, p.Name) || !a.trusts(e, &r) {
+				continue
+			}
+			if r.onTrue {
+				w.yes &^= r.kinds
+			} else {
+				w.no &^= r.kinds
+			}
+		}
+		if yes {
+			a.answered[i].yes |= w.yes
+		}
+		if no {
+			a.answered[i].no |= w.no
+		}
+	}
+}
+
+// certain returns the functions that a call runs when there is no doubt about
+// them, or nil.
+func (a *analysis) certain(in *ir.Instr) []*unit {
+	if in.Op != ir.OpCall || in.Call.Partial || a.u.guesses[in] {
+		return nil
+	}
+	return a.u.callees[in]
+}
+
+// answersFor returns what the functions of a call leave in the value of
+// argument j.
+func answersFor(targets []*unit, c *ir.Call, j int) answer {
+	const everything = plainKinds
+	var out answer
+	for _, t := range targets {
+		params := bind(t.fn, c, j)
+		if len(params) != 1 || spread(c, j) || t.fn.Generator {
+			return answer{everything, everything}
+		}
+		// A function that has not been analyzed yet has not returned yet.
+		if t.sum.answers != nil {
+			w := t.sum.answers[params[0]]
+			out.yes |= w.yes
+			out.no |= w.no
+		}
+	}
+	return out
+}
+
+// accepted returns the checks that a call has made on its arguments once it
+// returns, whatever it returns.
+func (a *analysis) accepted(in *ir.Instr) []refinement {
+	targets := a.certain(in)
+	if len(targets) == 0 || in.Call.Kind == ir.CallNew {
+		return nil
+	}
+	var out []refinement
+	for j, v := range in.Args {
+		// What a method does to its object is not ordered against this.
+		p, ok := checkable(v)
+		if !ok || p.Name == "this" && in.Call.Kind == ir.CallMethod {
+			continue
+		}
+		if kinds := a.all &^ answersFor(targets, in.Call, j).either(); kinds != 0 {
+			out = append(out, refinement{place: p, kinds: kinds, span: in.Span})
+		}
+	}
+	return out
+}

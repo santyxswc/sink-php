@@ -512,13 +512,22 @@ at random, and each was read in the code along its trace. Nothing was run.
 | First, seed 20261222 | v0.5.0 | 1459 / 721 | 30 + 30 | 0 | 0 | 60 |
 | Second, seed 20261223 | during v0.6.0, with properties told apart and constant arguments | 310 / 254 | 30 + 30 | 3 | 1 | 56 |
 | None | v0.6.0 | 135 / 234 | | | | |
+| Third, seed 20261224 | after v0.6.0, with fields followed across calls | 88 / 155 | 30 + 30 | 11 | 1 | 47 |
+| None | the same, with the causes of the third sample marked below | 76 / 113 | | | | |
 
-**Most of what the tool reports on these projects is still noise.** The
-second sample puts the precision near 5% (3 in 60; the 95% interval goes from
-2% to 14%). v0.6.0 removes more false positives found in that sample and keeps
-its four real flows, so its precision should be higher, but it was not sampled
-again and no number is given. The real flows are not described here because
-they may not be public.
+One finding of the third sample could not be decided, because it ends in a
+library that is not in the repository.
+
+**Most of what the tool reports on these projects is still noise, though much
+less.** Precision was 0 in 60 in the first sample, 3 in 60 (5%) in the second
+and 11 in 60 (18%) in the third; the 95% interval of the last goes from 11% to
+30%. The changes made after the third sample remove 14 of its 47 false
+positives and keep its 11 real flows and the one of low impact. No precision
+is given for that version, since it was improved on the same sample.
+
+A finding counts as true when the code lets request data reach the sink in a
+harmful form. None was confirmed by running the application. The real flows
+are not described here because they may not be public.
 
 The causes found, and what was done:
 
@@ -531,9 +540,16 @@ The causes found, and what was done:
 | Arrays and objects lose their fields when they are returned or passed as an argument. 10 in the second sample | Fixed after v0.6.0 |
 | The taint of the values of an array reaches its keys after a write with a computed key. 6 in the second sample | Fixed after v0.6.0 |
 | Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Fixed after v0.6.0 for assignments and loops; `settype()` with a computed type is open |
-| Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Fixed after v0.6.0 for `filter_var()`, UUID classes and functions that never return; a function of the program that throws for a bad value is open |
+| Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Fixed after v0.6.0 for `filter_var()`, UUID classes and functions that never return; functions of the program that answer true or false, or throw, are read too |
 | `preg_replace()` that leaves only safe characters; `array_map()` with the name of a function | Open |
 | A method of a library class was taken for one of the program with the same name, although the type was declared | Fixed after v0.6.0 |
+| The class of a result was not used when the object was not known, so another method with the same name was taken. 10 in the third sample | Fixed after v0.6.0 |
+| `(array) $x` mixed the keys of an array with its values. 4 in the third sample | Fixed after v0.6.0 |
+| One key or property that is computed taints the others of an object or a configuration array. 8 in the third sample | Open |
+| `$$name` is read as any variable. 3 in the third sample | Open |
+| What is stored in a table is not told apart by column in every query. 3 in the third sample | Open |
+| A second query that runs only after a certain error of the first is reported as well. 3 in the third sample | Open |
+| An escape function of the program, built on `PDO::quote()`. 2 in the third sample | Open |
 
 DVWA keeps every finding through these changes, and the eight
 [published vulnerabilities](../testdata/cves/README.md) are still reported.

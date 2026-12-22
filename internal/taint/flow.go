@@ -65,12 +65,16 @@ type summary struct {
 	moves  []move
 	gifts  []gift
 	drains []drain
+
+	// answers says, for each parameter, what a return tells about it. It is
+	// nil when the function was never seen to return.
+	answers []answer
 }
 
 // equal reports whether two summaries tell callers the same thing. Traces
 // are not compared: they explain a flow, they do not change it.
 func (s *summary) equal(o *summary) bool {
-	return slices.Equal(s.moves, o.moves) &&
+	return slices.Equal(s.moves, o.moves) && slices.Equal(s.answers, o.answers) &&
 		slices.EqualFunc(s.gifts, o.gifts, func(a, b gift) bool { return a.to == b.to && sameTaint(a.f, b.f) }) &&
 		slices.EqualFunc(s.drains, o.drains, func(a, b drain) bool { return a.from == b.from && sameSinks(a.sinks, b.sinks) })
 }

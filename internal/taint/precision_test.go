@@ -116,3 +116,48 @@ func TestChecksWithAConstant(t *testing.T) {
 		{"another class with that method", "use App\\Token;\n" + q + "if (!Token::isValid($q)) {\n  exit;\n}\necho $q;", []string{at(7, xss)}},
 	})
 }
+
+// TestValidatorsOfTheProgram covers checks written as functions of the
+// program: they answer true or false, or throw for a value they refuse.
+func TestValidatorsOfTheProgram(t *testing.T) {
+	const use = "$q = $_GET['q'];\nif (!ok($q)) {\n  exit;\n}\necho $q;"
+	const word = "preg_match('/^[a-z]+$/D', $x)"
+	run(t, []testCase{
+		{"the check is returned", "function ok($x) { return " + word + "; }\n" + use, nil},
+		{"compared and combined", "function ok($x) { return is_string($x) && " + word + " === 1; }\n" + use, nil},
+		{"converted to boolean", "function ok($x): bool { return (bool) " + word + "; }\n" + use, nil},
+		{"true and false written out", "function ok($x) { if (" + word + ") { return true; } return false; }\n" + use, nil},
+		{"either check is enough", "function ok($x) { return is_numeric($x) || $x === 'all'; }\n" + use, nil},
+		{"through another validator", "function ok($x) { return inner($x); }\nfunction inner($x) { return ctype_digit($x); }\n" + use, nil},
+		{"one of the ways does not check", "function ok($x) { return is_numeric($x) || $x != ''; }\n" + use, []string{at(7, xss)}},
+		{"the answer is the other way round", "function ok($x) { return !" + word + "; }\n" + use, []string{at(7, xss)}},
+		{"true when it is bad", "function bad($x) { return !" + word + "; }\n$q = $_GET['q'];\nif (bad($q)) {\n  exit;\n}\necho $q;", nil},
+		{"it checks another value", "function ok($x, $y) { return ctype_digit($y); }\n$q = $_GET['q'];\nif (!ok($q, $_GET['z'])) {\n  exit;\n}\necho $q;", []string{at(7, xss)}},
+		{"it checks a changed copy", "function ok($x) { $x = trim($x, '<>'); return " + word + "; }\n" + use, []string{at(7, xss)}},
+		{"the answer is not looked at", "function ok($x) { return " + word + "; }\n$q = $_GET['q'];\nok($q);\necho $q;", []string{at(5, xss)}},
+		{"it throws", "function check($x) { if (!ctype_digit($x)) { throw new Exception('no'); } }\n$q = $_GET['q'];\ncheck($q);\necho $q;", nil},
+		{"it throws in one case only", "function check($x, $c) { if ($c && !ctype_digit($x)) { throw new Exception('no'); } }\n$q = $_GET['q'];\ncheck($q, $z);\necho $q;", []string{at(5, xss)}},
+		{"what it throws is caught", "function check($x) { if (!ctype_digit($x)) { throw new Exception('no'); } }\n$q = $_GET['q'];\ntry {\n  check($q);\n} catch (Exception $e) { }\necho $q;", []string{at(7, xss)}},
+		{"an element of the request", "function ok($x) { return " + word + "; }\nif (ok($_GET['q'])) {\n  echo $_GET['q'];\n  echo $_GET['r'];\n}", []string{at(5, xss)}},
+		{"static and by the object itself", "class V {\n  static function ok($x) { return ctype_digit($x); }\n  function fine($x) { return ctype_digit($x); }\n  function run() {\n    $q = $_GET['q'];\n    if ($this->fine($q)) {\n      echo $q;\n    }\n    if (V::ok($q)) {\n      echo $q;\n    }\n    echo $q;\n  }\n}", []string{at(13, xss)}},
+		{"a method that is only guessed", "class V { function fine($x) { return ctype_digit($x); } }\n$q = $_GET['q'];\nif ($v->fine($q)) {\n  echo $q;\n}", []string{at(5, xss)}},
+		{"for some kinds only", "function ok($x) { return in_array($x, ['a', 'b']); }\n$q = $_GET['q'];\nif (ok($q)) {\n  mysqli_query($c, \"SELECT $q\");\n}", nil},
+		{"recursion", "function ok($x, $n) { if ($n > 0) { return ok($x, $n - 1); } return ctype_digit($x); }\n$q = $_GET['q'];\nif (ok($q, $_GET['n'])) {\n  echo $q;\n}", nil},
+	})
+}
+
+// TestResultsAndCasts covers the class of what a method returns when the
+// object is not known, and conversions to array.
+func TestResultsAndCasts(t *testing.T) {
+	const forms = "class F { function check($v) { return $v; } }\nclass G { public $q; function check() { return $this->q; } }\n"
+	const use = "function go() {\n  global $s;\n  $s->q = $_GET['q'];\n  $f = $s->form();\n  echo $f->check('ok');\n}"
+	run(t, []testCase{
+		{"every method with the name returns the class", forms + "class S { public $f; public $q; function form(): F { return $this->f; } }\n" + use, nil},
+		{"two methods that disagree", forms + "class S { public $f; public $q; function form(): F { return $this->f; } }\nclass T { public $q; function form(): G { return $this->q; } }\n" + use, []string{at(10, xss)}},
+		{"no declared result", forms + "class S { public $q; function form() { return $this->q; } }\n" + use, []string{at(9, xss)}},
+		{"values cleaned by reference and cast", "function each(&$v, $fn) { foreach ($v as $k => $x) { $v[$k] = $fn($x); } }\n$i = explode(',', $_GET['i']);\neach($i, 'intval');\n$i = (array) $i;\necho implode(',', $i);", nil},
+		{"values not cleaned and cast", "function each(&$v, $fn) { foreach ($v as $k => $x) { $v[$k] = $fn($x); } }\n$i = explode(',', $_GET['i']);\neach($i, 'trim');\n$i = (array) $i;\necho implode(',', $i);", []string{at(6, xss)}},
+		{"the cast keeps the elements apart", "$r = ['a' => $_GET['a'], 'b' => 1];\n$r = (array) $r;\necho $r['b'];\necho $r['a'];", []string{at(5, xss)}},
+		{"text cast to an array", "$r = (array) $_GET['a'];\n$x = $_GET['b'];\n$y = (array) $x;\necho $r[0];\necho $y[0];", []string{at(5, xss), at(6, xss)}},
+	})
+}

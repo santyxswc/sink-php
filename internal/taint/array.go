@@ -6,7 +6,11 @@
 
 package taint
 
-import "github.com/santyxswc/sink-php/internal/ir"
+import (
+	"strings"
+
+	"github.com/santyxswc/sink-php/internal/ir"
+)
 
 // arrayFunction says which part of an array a function gives back.
 type arrayFunction struct {
@@ -63,5 +67,26 @@ func (a *analysis) arrays(e *env, in *ir.Instr, k matchKey, desc string) bool {
 	} else {
 		a.setDst(e, in, out)
 	}
+	return true
+}
+
+// castArray applies "(array) $x" to a variable, and reports whether it did: an
+// array comes out as it was, with its elements and its keys apart. The
+// properties of an object become elements, so an object is left to the caller.
+func (a *analysis) castArray(e *env, in *ir.Instr) bool {
+	if in.Name != "array" || in.Dst == nil || len(in.Args) != 1 {
+		return false
+	}
+	src, ok := in.Args[0].(ir.Place)
+	if !ok || len(src.Path) > 0 || a.source(src) != nil || src.Root == ir.RootVar && a.eng.stores[src.Name] {
+		return false
+	}
+	c := a.cellOf(e, src)
+	for _, ff := range c.fields {
+		if !strings.HasPrefix(ff.name, "[") {
+			return false
+		}
+	}
+	a.setObject(e, in, c.mapFacts(func(f fact) fact { return a.guarded(e, src, f) }))
 	return true
 }

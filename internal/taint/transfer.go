@@ -45,6 +45,7 @@ type analysis struct {
 	slots      []slot
 	slotLabels map[slot]int
 	draft      draft
+	answered   []answer // what the returns say about each parameter
 
 	reassigned map[string]bool // variables that are assigned as a whole
 
@@ -115,10 +116,20 @@ func (a *analysis) run() outcome {
 			a.instr(e, &blk.Instrs[j])
 		}
 		a.terminator(e, &blk.Term)
+		if blk.Term.Kind == ir.TermReturn && !a.u.deadEnds[blk.ID] {
+			a.answers(e, blk)
+		}
 	}
 	coarse := a.u.coarse || len(a.draft.moves) > maxMoves
+	sum := a.draft.finish(coarse)
+	if sum.answers = a.answered; err != nil {
+		sum.answers = make([]answer, len(a.fn.Params))
+		for i := range sum.answers {
+			sum.answers[i] = answer{a.all, a.all}
+		}
+	}
 	return outcome{
-		sum: a.draft.finish(coarse), coarse: coarse, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, kept: a.kept,
+		sum: sum, coarse: coarse, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, kept: a.kept,
 		calls: a.calls, notSolved: err != nil, readsStore: a.readsStore, readsGlobal: a.readsGlobal,
 	}
 }
@@ -362,6 +373,10 @@ func (a *analysis) resultClass(c *ir.Call) string {
 		}
 		if class != "" {
 			targets = a.eng.prog.findMethod(class, strings.ToLower(c.Name))
+		} else if name := strings.ToLower(c.Name); c.Kind == ir.CallMethod && !driverMethods[name] {
+			// The object is not known, but every method with this name may
+			// say that it returns the same class.
+			targets = a.eng.prog.methods[name]
 		}
 		if len(targets) == 0 && c.Kind == ir.CallMethod && strings.EqualFold(c.Name, "prepare") &&
 			(class != "" && !a.eng.prog.hasClass(class) || class == "" && len(a.eng.prog.methods["prepare"]) == 0) {
@@ -814,6 +829,9 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		a.setDst(e, in, f)
 
 	case ir.OpCast:
+		if a.castArray(e, in) {
+			return
+		}
 		var f fact
 		switch in.Name {
 		case "string", "binary", "array", "object":
@@ -1456,6 +1474,9 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		return
 	}
 	a.passBack(e, in, out.changed, !guessed)
+	for _, r := range a.accepted(in) {
+		a.learn(e, &r)
+	}
 	a.setObject(e, in, out.result)
 }
 

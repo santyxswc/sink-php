@@ -164,7 +164,7 @@ func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int)
 	eng := &Engine{
 		ctx:         ctx,
 		model:       model,
-		prog:        newProgram(files),
+		prog:        newProgram(files, max(workers, 1)),
 		workers:     max(workers, 1),
 		sourceVars:  map[string][]*Source{},
 		sourceCalls: map[matchKey][]*Source{},

@@ -92,6 +92,14 @@ func (eng *Engine) links(u *unit) []link {
 	a := &analysis{eng: eng, u: u, fn: u.fn, path: u.file.Path}
 	a.inferTypes()
 	u.changes = writes(u.fn)
+	a.tempArrays = map[int]bool{}
+	for _, blk := range u.fn.Blocks {
+		for i := range blk.Instrs {
+			if in := &blk.Instrs[i]; in.Op == ir.OpArray && in.Dst != nil && in.Dst.IsTemp() {
+				a.tempArrays[in.Dst.ID] = true
+			}
+		}
+	}
 	var out []link
 	for i, reached := range reachable(u.fn, nil) {
 		if !reached {

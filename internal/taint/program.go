@@ -37,6 +37,12 @@ type unit struct {
 	switches []choice
 	study    sync.Once
 
+	// uses are the variables of the top-level code of a file, for the
+	// functions that include it (see kind.go).
+	uses    map[string]bool
+	usesAny bool
+	scope   sync.Once
+
 	sum      *summary
 	findings []finding
 	runs     int

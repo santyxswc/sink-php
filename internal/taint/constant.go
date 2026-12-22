@@ -959,7 +959,7 @@ func (p *program) prepare(workers int) {
 	parallel(workers, len(p.units), func(i int) {
 		u := p.units[i]
 		u.source = p.fold(u.source, nil)
-		u.fn = withLoops(splitReturns(u.source))
+		u.fn = p.withLoops(splitReturns(u.source))
 	})
 	p.findPrefixes(p.units)
 }

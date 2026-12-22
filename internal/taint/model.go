@@ -259,6 +259,11 @@ type Model struct {
 	// table, a later query may read back. Zero turns this off.
 	Database Kinds
 
+	// Response is the kind of the sinks that print to the response. They
+	// do nothing when its type is one that a browser does not read as
+	// HTML. Zero turns this off.
+	Response Kinds
+
 	Templates     []Template
 	EntryPoints   []EntryPoint
 	ObjectSources []ObjectSource

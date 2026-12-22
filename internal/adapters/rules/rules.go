@@ -57,6 +57,8 @@ func addStores(m *taint.Model) {
 	// A table of the database is a store too: the sinks of the kind
 	// "sql" are the calls that run a query.
 	m.Database, _ = m.Kind("sql")
+	// What is printed does harm as HTML only if it is sent as HTML.
+	m.Response, _ = m.Kind("html")
 }
 
 // Builtin loads everything that ships with the tool, the PHP pack and the

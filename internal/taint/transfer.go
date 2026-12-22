@@ -121,6 +121,7 @@ func (a *analysis) run() outcome {
 		a.terminator(e, &blk.Term)
 		if blk.Term.Kind == ir.TermReturn && !a.u.deadEnds[blk.ID] {
 			a.answers(e, blk)
+			a.leavesResponse(e)
 		}
 	}
 	coarse := a.u.coarse || len(a.draft.moves) > maxMoves
@@ -873,8 +874,9 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		a.construct(e, in)
 
 	case ir.OpInclude:
-		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", 0)
+		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", a.inert(e))
 		a.include(e, in)
+		a.resetResponse(e) // the file may send headers of its own
 		a.setDst(e, in, nil)
 
 	case ir.OpGlobal:
@@ -1101,7 +1103,7 @@ func (a *analysis) construct(e *env, in *ir.Instr) {
 	case "clone":
 		a.setDst(e, in, a.readAll(e, in.Args, in.Span))
 	default: // echo, print, exit, eval, shell_exec
-		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", 0)
+		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", a.inert(e))
 		a.setDst(e, in, nil)
 	}
 }
@@ -1373,12 +1375,15 @@ func addSink(list []sinkReach, r sinkReach) []sinkReach {
 
 // through applies the sinks of a callee's summary to the value passed for
 // one of its inputs.
-func (a *analysis) through(span ir.Span, f fact, sinks []sinkReach, desc string, reached *Kinds) {
+func (a *analysis) through(span ir.Span, f fact, sinks []sinkReach, desc string, reached *Kinds, inert Kinds) {
 	if !a.report || len(f) == 0 {
 		return
 	}
 	pass := domain.TraceStep{Location: a.loc(span), Message: "passed to `" + desc + "`", Call: true}
 	for _, r := range sinks {
+		if r.kind&inert != 0 {
+			continue
+		}
 		for _, it := range f {
 			how := carry(it.kinds, r.how) & planes(r.kind)
 			if how == 0 {
@@ -1419,6 +1424,7 @@ func (a *analysis) call(e *env, in *ir.Instr) {
 	// Values bound by reference are read before the call may change them.
 	a.bind(e, in)
 	a.invoke(e, in)
+	a.respond(e, in)
 	// The result of a query holds what earlier requests stored in the
 	// columns it reads.
 	if rows := a.database(e, in); len(rows) > 0 && in.Dst != nil {
@@ -1558,7 +1564,7 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 		}
 		return a.eng.prog.isSubtype(class, m.Class)
 	}
-	a.checkSinks(in, k, match, args, "`"+desc+"`", skip)
+	a.checkSinks(in, k, match, args, "`"+desc+"`", skip|a.inert(e))
 	for _, s := range a.eng.sinks[k] {
 		if s.Rows && match(&s.Matcher) {
 			matched = true

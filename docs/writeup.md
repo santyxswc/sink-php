@@ -2,7 +2,7 @@
 
 **English** | [Español](writeup.es.md)
 
-By Santiago Caicedo, December 2026. Written for sink-php 0.5.0.
+By Santiago Caicedo, December 2026. Written for sink-php 0.6.0; the comparison table was measured with 0.5.0 and is the same with 0.6.0.
 
 Here is a sign-up form and a list of members:
 
@@ -60,7 +60,7 @@ For the session, a write to `$_SESSION['id']` in any file is kept under that key
 
 For the database, the analysis reads the text of the queries. An `INSERT` or `UPDATE` keeps the facts it writes by table and column; a `SELECT` returns what its columns hold. SQL escaping is undone on the way in, because the database stores the original text.
 
-This is an approximation. It does not know which request came first, or whether the row was deleted. It assumes that what can be stored can be read, which is the useful assumption when looking for flaws. Version 0.5.0 does not read prepared statements, query builders or ORMs.
+This is an approximation. It does not know which request came first, or whether the row was deleted. It assumes that what can be stored can be read, which is the useful assumption when looking for flaws. It does not read query builders or ORMs, and it follows a prepared statement only inside one function.
 
 ## Three mistakes
 
@@ -87,9 +87,9 @@ Read this with care:
 - DVWA is the application `sink-php` was improved against, version after version. Its first run found 16 of the 25 intended weaknesses; this one finds 22. The other two tools ran with their defaults and had no such chance.
 - Three of the locations were found by Psalm first. The model for them was written after seeing that.
 - DVWA is old-style PHP without a framework or an autoloader, which hurts Psalm more than a modern project would.
-- On large real projects the result is much worse. `sink-php` 0.5.0 reports 1,459 findings on TorrentPier 2.8.8 and 721 on Admidio 5.0.8. In a random sample of 30 from each, read by hand, none was a true positive. Most came from one simplification: a method saw the object it runs on as a single value, so what one property stored came out of another. Telling properties apart, and looking at the constants a function is called with, brings the counts to 310 and 254, and [the other causes](evaluation.md#large-real-projects) are still open.
+- On large real projects the result is much worse. In a random sample of 60 findings of version 0.5.0 on TorrentPier and Admidio, read by hand, none was real. Most came from one simplification: a method saw the object it runs on as a single value, so what one property stored came out of another. Fixing that and three smaller causes took TorrentPier from 1,459 findings to 135 and Admidio from 721 to 234 in version 0.6.0. A second sample, taken midway, had 3 real flaws in 60. That is progress and still mostly noise; [the open causes](evaluation.md#large-real-projects) are listed.
 
-The Laravel framework is the check in the other direction: 3,214 files of code with no intended flaw, and 0 findings.
+The Laravel framework is the check in the other direction: 3,217 files of code with no intended flaw, and 0 findings.
 
 [evaluation.md](evaluation.md) has every verdict, and `bench/run.sh` reproduces the comparison.
 
@@ -105,7 +105,7 @@ A clean scan means that no flow of the seven kinds it knows was found. It does n
 ## Try it
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.5.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.6.0
 $ sink-php scan path/to/project
 ```
 

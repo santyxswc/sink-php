@@ -192,7 +192,7 @@ Las decisiones que dan forma al análisis:
 
 ## Resultados
 
-Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.212 archivos, unas 590.000 líneas) se escanea en unos 3 segundos con unos 680 MB en un portátil de 16 núcleos, con 0 hallazgos.
+Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en 5 a 10 segundos, según lo que más esté haciendo la máquina, con unos 860 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
 
 Psalm 7.44.0 y Semgrep Community Edition 1.190.0 se ejecutaron sobre el mismo commit de DVWA y se puntuaron contra una misma lista de 65 ubicaciones vulnerables, leídas a mano. Precisión y cobertura (recall): sink-php 84,9% y 95,4%, Psalm 53,2% y 38,5%, Semgrep CE 71,4% y 30,8%. Ni Psalm ni Semgrep CE reportan una ubicación de la lista que sink-php no encuentre; las tres que sink-php no encuentra son XSS de DOM, que ninguna de las herramientas reporta. Un escaneo de DVWA tarda 0,08 s con sink-php, 2,1 s con Semgrep CE y 8,6 s con Psalm (mediana de tres ejecuciones). DVWA es además el objetivo contra el que sink-php se fue mejorando, versión tras versión, así que su recall ahí es una cota superior; las otras dos herramientas corrieron con su configuración por defecto. El benchmark se ejecuta con un solo comando, `bench/run.sh`; las tablas y su lectura están en [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 
@@ -209,7 +209,7 @@ sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa qu
 - Las funciones dinámicas se aproximan: `$$x`, `eval`, reflexión, llamadas dinámicas e includes sin directorio constante.
 - No se siguen referencias ni alias (`&$x`).
 - Laravel es el único framework modelado.
-- La precisión en aplicaciones grandes es baja. En una muestra al azar de 60 hallazgos de la v0.5.0 en dos proyectos reales, ninguno era un verdadero positivo. Las dos causas principales están corregidas en `main`, que reporta un 79 % menos de hallazgos en uno y un 65 % menos en el otro; el resto está [listado con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
+- La precisión en aplicaciones grandes es baja. En muestras al azar de hallazgos en dos proyectos reales, leídas a mano, ninguno de 60 era real en la v0.5.0 y 3 de 60 lo eran a mitad de camino hacia la v0.6.0. La v0.6.0 reporta un 91 % menos de hallazgos que la v0.5.0 en uno y un 68 % menos en el otro; lo que queda sigue siendo sobre todo ruido, [con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
 
 Consulta [docs/design.md](docs/design.md) y [docs/evaluation.md](docs/evaluation.md) para la lista completa.
 

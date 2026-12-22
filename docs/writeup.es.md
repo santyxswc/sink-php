@@ -2,7 +2,7 @@
 
 [English](writeup.md) | **Español**
 
-Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.5.0.
+Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.6.0; la tabla comparativa se midió con la 0.5.0 y es la misma con la 0.6.0.
 
 Este es un formulario de registro y una lista de miembros:
 
@@ -60,7 +60,7 @@ Para la sesión, una escritura en `$_SESSION['id']` en cualquier archivo se guar
 
 Para la base de datos, el análisis lee el texto de las consultas. Un `INSERT` o un `UPDATE` guarda los hechos que escribe por tabla y columna; un `SELECT` devuelve lo que contienen sus columnas. El escape de SQL se deshace al guardar, porque la base de datos almacena el texto original.
 
-Es una aproximación. No sabe qué petición llegó primero ni si la fila se borró. Supone que lo que se puede guardar se puede leer, que es la suposición útil cuando se buscan fallas. La versión 0.5.0 no lee sentencias preparadas, constructores de consultas ni ORM.
+Es una aproximación. No sabe qué petición llegó primero ni si la fila se borró. Supone que lo que se puede guardar se puede leer, que es la suposición útil cuando se buscan fallas. No lee constructores de consultas ni ORM, y sigue una sentencia preparada solo dentro de una función.
 
 ## Tres errores
 
@@ -87,9 +87,9 @@ Hay que leerlas con cuidado:
 - DVWA es la aplicación contra la que `sink-php` se fue mejorando, versión tras versión. La primera ejecución encontró 16 de las 25 debilidades intencionales; esta encuentra 22. Las otras dos herramientas corrieron con su configuración por defecto y no tuvieron esa oportunidad.
 - Tres de las ubicaciones las encontró Psalm primero. El modelo que las cubre se escribió después de verlo.
 - DVWA es PHP de estilo antiguo, sin framework ni autoloader, y eso perjudica a Psalm más que un proyecto moderno.
-- En proyectos reales grandes el resultado es mucho peor. `sink-php` 0.5.0 reporta 1459 hallazgos en TorrentPier 2.8.8 y 721 en Admidio 5.0.8. En una muestra al azar de 30 de cada uno, leída a mano, ninguno era un verdadero positivo. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Distinguir las propiedades, y mirar las constantes con las que se llama a una función, baja las cifras a 310 y 254, y [las otras causas](evaluation.md#large-real-projects) siguen abiertas.
+- En proyectos reales grandes el resultado es mucho peor. En una muestra al azar de 60 hallazgos de la versión 0.5.0 en TorrentPier y Admidio, leída a mano, ninguno era real. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Corregir eso y otras tres causas menores llevó a TorrentPier de 1459 hallazgos a 135 y a Admidio de 721 a 234 en la versión 0.6.0. Una segunda muestra, tomada a mitad de camino, tuvo 3 fallas reales en 60. Es un avance y sigue siendo sobre todo ruido; [las causas abiertas](evaluation.md#large-real-projects) están listadas.
 
-El framework Laravel es la comprobación en sentido contrario: 3214 archivos de código sin fallas intencionales, y 0 hallazgos.
+El framework Laravel es la comprobación en sentido contrario: 3217 archivos de código sin fallas intencionales, y 0 hallazgos.
 
 [evaluation.md](evaluation.md) (en inglés) tiene cada veredicto, y `bench/run.sh` reproduce la comparación.
 
@@ -105,7 +105,7 @@ Un escaneo limpio significa que no se encontró ningún flujo de los siete tipos
 ## Pruébalo
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.5.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.6.0
 $ sink-php scan ruta/al/proyecto
 ```
 

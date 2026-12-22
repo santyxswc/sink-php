@@ -831,9 +831,9 @@ pm.php:8:5: Untrusted data from `$_GET["w"]` reaches `echo` [php/reflected-xss]
 **Limits of guards.**
 
 * **A check kept in a variable is not seen.** `$ok = is_numeric($a); if ($ok)` branches on `$ok`, not on a call.
-* **A validator of the program must check the parameter itself.** One that checks a changed copy, a parameter it assigns again, an element of the parameter, or that is a method guessed from its name, teaches nothing to the caller.
+* **A validator of the program must check the parameter itself.** One that checks a changed copy or a parameter it assigns again, or that is a method guessed from its name, teaches nothing to the caller.
 * **A check on a transformed copy checks the copy**, unless the transformation is a case fold. `(int) $k === 5` says nothing about `$k`, and neither does `trim($k) == 'x'`.
-* **A value copied or derived before the check keeps its taint.** After `$copy = $b; if (strtolower($b) == 'jpg')`, `$copy` is still tainted.
+* **A value derived before the check keeps its taint.** After `$name = 'x.' . $b; if (strtolower($b) == 'jpg')`, `$name` is still tainted. A plain copy is not ([Checks on a copy](#calls-and-summaries)).
 * **`$` matches before a final line break.** `/^[a-z]+$/` accepts `"abc\n"`. The check accepts this. Use the `D` flag or `\z` where a trailing newline matters.
 * **Only paths that end are cut.** A branch that ends in `return`, `throw`, `exit`, `die`, `break` or `continue` leaves the rest of the code with the check passed. So does a call to a function that never returns: the model lists `abort` and `dd` for Laravel. A function with that name that the program declares is an ordinary call. Functions of the program that never return are found ([Calls and summaries](#calls-and-summaries)). One that is neither declared nor in the model, for instance `wp_die()` when only a plugin is scanned, is an ordinary call, so the code after `if (!is_numeric($c)) { wp_die(); }` is reached by the failing path.
 * **`match (true)` is not understood.** Its arms are compared with `===` against `true`, which pins nothing.

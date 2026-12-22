@@ -410,7 +410,7 @@ The golden files that the test suite compares against are in `testdata/ir`, one 
 
 The taint analysis is a forward dataflow analysis over the IR. It analyzes every function of the scanned files, writes a summary of what each function does with its inputs, and uses the summaries at call sites, so taint is followed across functions, methods, closures and `include` statements. Which APIs are sources, sinks, sanitizers and propagators comes from a model loaded from rule files ([ADR 0003](adr/0003-rule-format.md)); the engine knows nothing about PHP names. A finding is one source reaching one sink of a kind that the data is still tainted for.
 
-Source references: the solver is `internal/dataflow/solve.go`. The analysis is in `internal/taint`: `model.go` (the model), `fact.go` (abstract values), `transfer.go` (one function), `guard.go` (validation checks), `engine.go` (summaries and the fixpoint), `program.go` (the index of the program) and `include.go` (includes and globals). `engine_test.go` states the guaranteed behaviour as PHP snippets with the findings they must produce.
+Source references: the solver is `internal/dataflow/solve.go`. The analysis is in `internal/taint`: `model.go` (the model), `fact.go` (abstract values), `constant.go` (constant propagation), `transfer.go` (one function), `guard.go` (validation checks), `engine.go` (summaries and the fixpoint), `program.go` (the index of the program) and `include.go` (includes and globals). `engine_test.go` states the guaranteed behaviour as PHP snippets with the findings they must produce.
 
 ### The dataflow solver
 
@@ -495,12 +495,12 @@ A cell tracks at most 24 fields. Past that bound they fold, in this order, until
 | `iter` | `valid` is clean. `key` is the taint of the keys: for a variable that holds an array the program built, the whole fact only, so the keys are clean unless the whole array is tainted; for a source such as `$_GET`, or an access with a path, all the taint. Any other step is the taint of the iterated value. |
 | `yield` | The yielded value is recorded in the summary as returned. The key is ignored. The value sent in is clean. |
 | `catch` | The exception variable is clean. Exceptions do not carry taint. |
-| `var-read` (`$$n`) | The join of the taint of every variable in scope, and of the wildcard entry. The name is unknown, so it may be any of them. |
-| `var-write` (`$$n = v`, `extract($a)`) | The taint of the value is added to the wildcard entry `*`. |
+| `var-read` (`$$n`) | The join of the taint of every variable in scope, and of the wildcard entries. The name is unknown, so it may be any of them; when its start is known, any of the ones that start so. |
+| `var-write` (`$$n = v`, `extract($a)`) | The taint of the value is added to the wildcard entry `*`, or to `*` and the start of the name when it is known. |
 
 Every read of a named place consults the guards about it, and every write to a place forgets them ([Validation guards](#validation-guards)). The table leaves this out.
 
-The wildcard entry is never cleared, and every read of a named variable includes it. After `extract($_GET)` or `$$name = ...`, a read of any variable is tainted, including one that was assigned a constant afterwards. The trace then shows the `extract()` step:
+The wildcard entry is never cleared, and every read of a named variable includes it, and the ones with a start that its name has. After `extract($_GET)` or `$$name = ...`, a read of any variable is tainted, including one that was assigned a constant afterwards. The trace then shows the `extract()` step:
 
 ```php
 <?php
@@ -996,6 +996,30 @@ The trace of a finding that crosses a call has no step for the placement.
 
 **Functions that never return.** `if (!ctype_digit($id)) { fail('bad id'); }` protects what follows only if `fail()` ends the request. Before the analysis, `findDeadEnds` (`internal/taint/schedule.go`) works out which functions throw, exit or call another one that does on every path; control does not go past a call to one of them, except to the `catch` blocks around it. Functions that the program does not declare are taken to return, unless the model names them, like `abort()`. A method guessed from its name is taken to return as well.
 
+### Constant propagation
+
+The code is `internal/taint/constant.go`. Before the taint analysis, each function is rewritten with what is known of its values without running it. It is a forward dataflow problem on the same solver, with this lattice, from most to least known:
+
+| Known | Example |
+| --- | --- |
+| The value | `$n = 'id'` |
+| One of up to 32 texts | `$n = $c ? 'id' : 'name'`, or the variable of `foreach (['id', 'name'] as $n)` |
+| How the text starts | `$n = 'list_' . $c` |
+| The type | `(int) $x`, an array literal |
+| Nothing | |
+
+Two paths that join keep what they have in common. What is known is then written into the code:
+
+* A branch on a known condition becomes a jump. `==` counts only when its result does not depend on the version of PHP.
+* A variable with a known value becomes the constant, also as a key: `$row[$k]` with `$k = 'id'` is `$row['id']`, and a pattern of `preg_match()` kept in a variable is read.
+* `$$n` becomes the variable, or a read or write of one of several. When only the start is known, `${'f_' . $k} = $v` taints the variables whose names start with `f_`, and no other.
+* `$fn($x)` with `$fn = 'intval'` becomes `intval($x)`.
+* `settype($x, 'integer')` becomes `$x = (int) $x`, and `gettype()` and `is_array()` of a known type are constants. In `get_var('start', 0)`, a function that converts a parameter of the request to the type of its default, the result is a number.
+
+Deciding a branch may settle other values, so this is done again until nothing changes, at most 4 times.
+
+A variable is not followed when something else may change it: bound by reference, `static`, `global`, or captured by reference. It is forgotten at a call that takes it by reference, at an `include`, at `eval` and `extract()`, and, in the top-level code of a file, at every call when a function of the program declares it `global`. A `catch` block forgets what the code of its `try` writes, since any of the writes may be the last one.
+
 ### Calls and summaries
 
 **Labels.** At the entry of a function or method every parameter gets a `labelParam + i` item with all kinds, and `$this` gets a `labelThis` item. A closure or an arrow function starts from what it captures, and its parameters get labels like those of a function. Top-level code starts from what it captures.
@@ -1054,7 +1078,9 @@ echo esc($_GET['a']);
 echo esc($_GET['b'], true);
 ```
 
-One summary for both calls would say that `$v` comes back as it was. When a call gives such a parameter a literal, or leaves out one with a literal default, it uses a summary of the function with the branches those constants decide turned into jumps. Only the second `echo` is reported. The same goes for a parameter that names the function to call: `each_one($ids, 'intval')` runs `intval`. A condition is decided when it is the parameter itself, its negation, or a comparison (`==`, `===`, `!=`, `!==`, a `case`) with a literal whose result is certain; `0 == ''` depends on the version of PHP and is not. A variable that the function copies the parameter to at its start, and does not change, counts as the parameter. A parameter that the function assigns, captures or takes a reference to is not considered. A function that passes the parameter on hands the constant to its callee.
+One summary for both calls would say that `$v` comes back as it was. When a call gives a literal to such a parameter, or leaves out one with a literal default, it uses a summary of the function with that value written in ([Constant propagation](#constant-propagation)). Only the second `echo` is reported.
+
+The parameters that get this treatment are the ones whose value decides a branch or names a function, a variable or a type, directly or through what is computed from them, and the ones with a literal default that the function passes on, as in a wrapper. If only the type of a parameter is tested (`is_int($v)`), only its type tells the calls apart: the many texts a function like `quote()` is called with are one case.
 
 A function has at most 16 such summaries; later calls use the general one. They only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
 

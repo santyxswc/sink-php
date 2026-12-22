@@ -19,7 +19,7 @@ import (
 	"github.com/santyxswc/sink-php/internal/ir"
 )
 
-// wildKey is the state entry for data spread into variables whose names
+// wildKey, with the start of the names when it is known, is the state entry for data spread into variables whose names
 // are not known: extract() and variable variables. Every variable read
 // includes it.
 const wildKey = "*"
@@ -53,12 +53,13 @@ type analysis struct {
 	readsStore  bool
 	readsGlobal bool
 
-	varTypes  map[string]string // class of the variables that only ever hold one class
-	tempTypes map[int]string    // class of the temporaries assigned by "new"
-	varFuncs  map[string]int    // closure held by the variables that only ever hold one, by index in file.Functions
-	tempFuncs map[int]int       // closure held by the temporaries that create one
-	tempKeys  []string
-	mergeKeys []string
+	varTypes   map[string]string // class of the variables that only ever hold one class
+	tempTypes  map[int]string    // class of the temporaries assigned by "new"
+	varFuncs   map[string]int    // closure held by the variables that only ever hold one, by index in file.Functions
+	tempFuncs  map[int]int       // closure held by the temporaries that create one
+	tempArrays map[int]bool      // the temporaries that hold an array literal
+	tempKeys   []string
+	mergeKeys  []string
 
 	// report is set for the pass that runs after the fixpoint: only then
 	// are sinks checked and the summary built.
@@ -591,6 +592,11 @@ func (a *analysis) cellOf(e *env, p ir.Place) cell {
 		if wild, ok := e.m[wildKey]; ok {
 			c = c.taint(wild.whole)
 		}
+		for _, prefix := range a.eng.prog.prefixes {
+			if strings.HasPrefix(p.Name, prefix) {
+				c = c.taint(e.m[wildKey+prefix].whole)
+			}
+		}
 	}
 	return c
 }
@@ -891,11 +897,20 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		a.setDst(e, in, nil)
 
 	case ir.OpVarRead:
-		// The variable is not known: it may be any of them.
+		// The variable is not known: it may be any of the ones whose name
+		// starts as the one read.
 		var f fact
+		if names := namesOf(in); names != nil {
+			for _, p := range names {
+				f = join(f, a.read(e, p, in.Span))
+			}
+			a.setDst(e, in, f)
+			return
+		}
+		prefix := prefixOf(in)
 		keys := make([]string, 0, len(e.m))
 		for k := range e.m {
-			if k == wildKey || strings.HasPrefix(k, "$") {
+			if name, isVar := strings.CutPrefix(k, "$"); isVar && strings.HasPrefix(name, prefix) || strings.HasPrefix(k, wildKey) && related(k[len(wildKey):], prefix) {
 				keys = append(keys, k)
 			}
 		}
@@ -913,15 +928,23 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		if len(f) == 0 {
 			return
 		}
+		if names := namesOf(in); names != nil {
+			for _, p := range names {
+				a.weakWrite(e, p, f.step(a.path, in.Span, "assigned to `"+p.String()+"`"))
+			}
+			return
+		}
 		text := "written to a variable chosen at run time"
 		if in.Name == "extract" {
 			text = "spread into variables by `extract()`"
 		}
-		wild := e.m[wildKey]
-		wild = wild.taint(f.step(a.path, in.Span, text))
-		e.set(wildKey, wild)
+		key := wildKey + prefixOf(in)
+		e.set(key, e.m[key].taint(f.step(a.path, in.Span, text)))
 	}
 }
+
+// related reports whether two starts of names may be of the same name.
+func related(a, b string) bool { return strings.HasPrefix(a, b) || strings.HasPrefix(b, a) }
 
 // facts reads every operand of an instruction.
 func (a *analysis) facts(e *env, in *ir.Instr) []fact {
@@ -1261,11 +1284,10 @@ func (a *analysis) checkSinks(in *ir.Instr, k matchKey, match func(*Matcher) boo
 	}
 }
 
-// isTrue reports whether an argument of a call is the literal true, or a
-// parameter that holds it in the variant being analyzed.
+// isTrue reports whether an argument of a call is known to be true.
 func (a *analysis) isTrue(in *ir.Instr, index int) bool {
 	for _, j := range argsAt(in, index, "return") {
-		if c, ok := a.constantOf(in.Args[j]); ok && c.Kind == ir.ConstBool && strings.EqualFold(c.Text, "true") {
+		if c, ok := in.Args[j].(ir.Const); ok && c.Kind == ir.ConstBool && strings.EqualFold(c.Text, "true") {
 			return true
 		}
 	}

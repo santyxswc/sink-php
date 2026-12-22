@@ -539,14 +539,14 @@ The causes found, and what was done:
 | `print_r($x, true)` as output, `echo` of a function that returns a status | Fixed in v0.6.0 |
 | Arrays and objects lose their fields when they are returned or passed as an argument. 10 in the second sample | Fixed in v0.7.0 |
 | The taint of the values of an array reaches its keys after a write with a computed key. 6 in the second sample | Fixed in v0.7.0 |
-| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Fixed in v0.7.0 for assignments and loops; `settype()` with a computed type is open |
+| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Fixed in v0.7.0 for assignments and loops; `settype()` with the type of a scalar default fixed after v0.7.0, with that of an array default open |
 | Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Fixed in v0.7.0 for `filter_var()`, UUID classes and functions that never return; functions of the program that answer true or false, or throw, are read too |
 | `preg_replace()` that leaves only safe characters; `array_map()` with the name of a function | Open |
 | A method of a library class was taken for one of the program with the same name, although the type was declared | Fixed in v0.7.0 |
 | The class of a result was not used when the object was not known, so another method with the same name was taken. 10 in the third sample | Fixed in v0.7.0 |
 | `(array) $x` mixed the keys of an array with its values. 4 in the third sample | Fixed in v0.7.0 |
 | One key or property that is computed taints the others of an object or a configuration array. 8 in the third sample | Open |
-| `$$name` is read as any variable. 3 in the third sample | Open |
+| `$$name` is read as any variable. 3 in the third sample | Fixed after v0.7.0 when the name, a list it is taken from or its start is in the code. 2 of the 3 |
 | What is stored in a table is not told apart by column in every query. 3 in the third sample | Open |
 | A second query that runs only after a certain error of the first is reported as well. 3 in the third sample | Open |
 | An escape function of the program, built on `PDO::quote()`. 2 in the third sample | Open |

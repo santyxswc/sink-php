@@ -8,7 +8,6 @@
 package taint
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -19,149 +18,112 @@ import (
 // on its own. Calls with further ones use the summary for any argument.
 const maxVariants = 16
 
-// switchesOf returns the parameters of a function whose value decides a
-// branch, and that keep the value they are called with. A parameter with a
-// literal default that the function passes on counts too, as it may decide a
-// branch of the callee: passed tells these by name.
-func switchesOf(fn *ir.Function) (switches []int, passed map[string]bool) {
-	if len(fn.Params) == 0 || fn.Kind == ir.FuncMain {
-		return nil, nil
-	}
-	tests := testsOf(fn)
-	changed := map[string]bool{}
-	used := map[string]bool{}
-	passed = map[string]bool{}
-	for _, blk := range fn.Blocks {
-		if blk.Term.Kind != ir.TermBranch {
-			continue
-		}
-		for _, v := range operands(blk.Term.Cond, tests) {
-			if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar && len(p.Path) == 0 {
-				used[p.Name] = true
-			}
-		}
-	}
-	for _, blk := range fn.Blocks {
-		for i := range blk.Instrs {
-			in := &blk.Instrs[i]
-			if in.Op == ir.OpCall {
-				if p, ok := in.Call.Callee.(ir.Place); ok && in.Call.Kind == ir.CallDynamic && p.Root == ir.RootVar && len(p.Path) == 0 {
-					used[p.Name] = true // the function to call
-				}
-				for _, v := range in.Args {
-					if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar && len(p.Path) == 0 {
-						passed[p.Name] = true
-					}
-				}
-			}
-			if in.Dst != nil && in.Dst.Root == ir.RootVar {
-				changed[in.Dst.Name] = true
-			}
-			if in.Op == ir.OpAssignRef || in.Op == ir.OpVarWrite || in.Op == ir.OpClosure || in.Op == ir.OpOpaque {
-				// The variable may change under another name.
-				for _, v := range in.Args {
-					if p, ok := v.(ir.Place); ok {
-						changed[p.Name] = true
-					}
-				}
-				if in.Op == ir.OpVarWrite {
-					return nil, nil
-				}
-			}
-		}
-	}
-	// A copy of a parameter that is made once, at the start, stands for it.
-	for local, param := range copiesOf(fn) {
-		used[param] = used[param] || used[local]
-		passed[param] = passed[param] || passed[local]
-	}
-	for i, p := range fn.Params {
-		if (used[p.Name] || passed[p.Name] && p.Default != nil) && !changed[p.Name] && !p.ByRef && !p.Variadic {
-			switches = append(switches, i)
-		}
-	}
-	return switches, passed
+// choice is a parameter whose value is worth knowing, or only its type.
+type choice struct {
+	param    int
+	typeOnly bool
 }
 
-// copiesOf returns the variables that hold the value of a parameter, by name:
-// the ones that the first block assigns it to and that nothing else writes.
-func copiesOf(fn *ir.Function) map[string]string {
-	if len(fn.Params) == 0 || len(fn.Blocks) == 0 {
+// switchesOf returns the parameters of a function whose value is worth knowing:
+// it decides a branch, or is the name of a function, of a variable or of a
+// type, directly or through what is computed from it. A parameter with a
+// literal default that the function passes on counts too, as it may decide a
+// branch of the callee. Of a parameter that is only tested for its type, only
+// the type is worth knowing: the many texts a function is called with are one
+// case.
+func switchesOf(fn *ir.Function) (switches []choice) {
+	if len(fn.Params) == 0 || fn.Kind == ir.FuncMain {
 		return nil
 	}
-	params := map[string]bool{}
-	for _, p := range fn.Params {
-		params[p.Name] = !p.ByRef && !p.Variadic
-	}
-	var copies map[string]string
-	writes := map[string]int{}
-	note := func(v ir.Value) {
-		if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar {
-			writes[p.Name]++
+	const passedOn, byType, byValue = 1, 2, 3
+	matters := map[cellID]int{}
+	need := func(v ir.Value, level int) bool {
+		p, ok := v.(ir.Place)
+		if !ok || len(p.Path) > 0 || matters[idOf(p)] >= level {
+			return false
 		}
+		matters[idOf(p)] = level
+		return true
 	}
-	for b, blk := range fn.Blocks {
-		for i := range blk.Instrs {
-			in := &blk.Instrs[i]
-			if in.Dst != nil {
-				note(*in.Dst)
-			}
-			switch in.Op {
-			case ir.OpAssign:
-				from, ok := in.Args[0].(ir.Place)
-				if b == 0 && ok && from.Root == ir.RootVar && len(from.Path) == 0 && params[from.Name] &&
-					in.Dst != nil && in.Dst.Root == ir.RootVar && len(in.Dst.Path) == 0 {
-					if copies == nil {
-						copies = map[string]string{}
-					}
-					copies[in.Dst.Name] = from.Name
-				}
-			case ir.OpAssignRef, ir.OpClosure, ir.OpOpaque:
-				for _, v := range in.Args {
-					note(v)
-				}
-			case ir.OpVarWrite:
-				return nil
-			}
-		}
-	}
-	for local, param := range copies {
-		if writes[local] != 1 || writes[param] != 0 {
-			delete(copies, local)
-		}
-	}
-	return copies
-}
-
-// testsOf returns the comparisons and negations of a function by the
-// temporary that holds the result, when only one instruction writes it.
-func testsOf(fn *ir.Function) map[int]*ir.Instr {
-	tests := map[int]*ir.Instr{}
 	for _, blk := range fn.Blocks {
+		if blk.Term.Kind == ir.TermBranch {
+			need(blk.Term.Cond, byValue)
+		}
 		for i := range blk.Instrs {
 			in := &blk.Instrs[i]
-			if in.Dst == nil || in.Dst.Root != ir.RootTemp || len(in.Dst.Path) != 0 {
-				continue
+			switch in.Op {
+			case ir.OpVarRead, ir.OpVarWrite:
+				if len(in.Args) > 0 && in.Name != "extract" {
+					need(in.Args[0], byValue)
+				}
+			case ir.OpCall:
+				if in.Call.Kind == ir.CallDynamic {
+					need(in.Call.Callee, byValue)
+				}
+				if calledFunction(in) == "settype" && len(in.Args) == 2 {
+					need(in.Args[1], byValue)
+				}
+				for _, v := range in.Args {
+					need(v, passedOn)
+				}
 			}
-			if _, again := tests[in.Dst.ID]; again || in.Op != ir.OpBinary && in.Op != ir.OpUnary {
-				tests[in.Dst.ID] = nil
-				continue
-			}
-			tests[in.Dst.ID] = in
 		}
 	}
-	return tests
+	// What those values are computed from.
+	for more := true; more; {
+		more = false
+		for _, blk := range fn.Blocks {
+			for i := range blk.Instrs {
+				in := &blk.Instrs[i]
+				if in.Dst == nil || len(in.Dst.Path) > 0 || !foldable(in) {
+					continue
+				}
+				level := matters[idOf(*in.Dst)]
+				if name := calledFunction(in); level > passedOn && (name == "gettype" || typeTests[name] != "") {
+					level = byType
+				}
+				for _, v := range in.Args {
+					more = need(v, level) || more
+				}
+			}
+		}
+	}
+	for i, p := range fn.Params {
+		level := matters[cellID{root: ir.RootVar, name: p.Name}]
+		if level == passedOn && p.Default == nil {
+			continue
+		}
+		if level > 0 && !p.ByRef && !p.Variadic {
+			switches = append(switches, choice{param: i, typeOnly: level == byType})
+		}
+	}
+	return switches
 }
 
-// operands returns the values a condition looks at: itself, or the ones the
-// comparison it holds the result of compares.
-func operands(cond ir.Value, tests map[int]*ir.Instr) []ir.Value {
-	if p, ok := cond.(ir.Place); ok && p.Root == ir.RootTemp && len(p.Path) == 0 {
-		if in := tests[p.ID]; in != nil {
-			return in.Args
-		}
+// foldable reports whether the result of an instruction may be known when its
+// operands are.
+func foldable(in *ir.Instr) bool {
+	switch in.Op {
+	case ir.OpAssign, ir.OpConcat, ir.OpBinary:
+		return true
+	case ir.OpUnary:
+		return in.Name == "!"
+	case ir.OpCast:
+		return in.Name == "string"
+	case ir.OpCall:
+		name := calledFunction(in)
+		return name == "gettype" || name == "strtolower" || name == "strtoupper" || typeTests[name] != ""
 	}
-	return []ir.Value{cond}
+	return false
+}
+
+// calledFunction returns the name of the function that an instruction calls,
+// when it calls one by its name.
+func calledFunction(in *ir.Instr) string {
+	if in.Op != ir.OpCall || in.Call.Kind != ir.CallFunction {
+		return ""
+	}
+	return normName(in.Call.Name)
 }
 
 // truth returns whether a constant counts as true, and whether that is
@@ -210,136 +172,30 @@ func equal(a, b ir.Const, strict bool) (value, known bool) {
 	return false, !numeric(a.Text) || !numeric(b.Text)
 }
 
-// decide returns the way a condition goes when some variables hold known
-// constants, and whether it is settled.
-func decide(cond ir.Value, consts map[string]ir.Const, tests map[int]*ir.Instr) (value, known bool) {
-	constant := func(v ir.Value) (ir.Const, bool) {
-		switch v := v.(type) {
-		case ir.Const:
-			return v, true
-		case ir.Place:
-			if v.Root == ir.RootVar && len(v.Path) == 0 {
-				c, ok := consts[v.Name]
-				return c, ok
-			}
-		}
-		return ir.Const{}, false
-	}
-	if p, ok := cond.(ir.Place); ok && p.Root == ir.RootTemp && len(p.Path) == 0 {
-		in := tests[p.ID]
-		if in == nil {
-			return false, false
-		}
-		if in.Op == ir.OpUnary && in.Name == "!" && len(in.Args) == 1 {
-			if c, ok := constant(in.Args[0]); ok {
-				value, known = truth(c)
-				return !value, known
-			}
-			return false, false
-		}
-		if in.Op != ir.OpBinary || len(in.Args) != 2 {
-			return false, false
-		}
-		a, okA := constant(in.Args[0])
-		b, okB := constant(in.Args[1])
-		if !okA || !okB {
-			return false, false
-		}
-		switch in.Name {
-		case "==", "===":
-			return equal(a, b, in.Name == "===")
-		case "!=", "<>", "!==":
-			value, known = equal(a, b, in.Name == "!==")
-			return !value, known
-		}
-		return false, false
-	}
-	if c, ok := constant(cond); ok {
-		return truth(c)
-	}
-	return false, false
-}
-
-// settled returns the function with the branches that the constants decide
-// turned into jumps. Blocks are copied, their instructions are shared.
-func settled(fn *ir.Function, consts map[string]ir.Const) *ir.Function {
-	tests := testsOf(fn)
-	out := *fn
-	out.Blocks = make([]*ir.Block, len(fn.Blocks))
-	for i, blk := range fn.Blocks {
-		blk = withNames(blk, consts)
-		out.Blocks[i] = blk
-		if blk.Term.Kind != ir.TermBranch || len(blk.Term.Succs) != 2 {
-			continue
-		}
-		if value, known := decide(blk.Term.Cond, consts, tests); known {
-			taken := *blk
-			next := blk.Term.Succs[1]
-			if value {
-				next = blk.Term.Succs[0]
-			}
-			taken.Term = ir.Terminator{Kind: ir.TermJump, Succs: []int{next}, Span: blk.Term.Span}
-			out.Blocks[i] = &taken
-		}
-	}
-	return &out
-}
-
-// withNames returns a block with the calls through a variable that holds the
-// name of a function, as $fn = 'intval', made calls to that function.
-func withNames(blk *ir.Block, consts map[string]ir.Const) *ir.Block {
-	out := blk
-	for i := range blk.Instrs {
-		in := &blk.Instrs[i]
-		if in.Op != ir.OpCall || in.Call.Kind != ir.CallDynamic {
-			continue
-		}
-		p, ok := in.Call.Callee.(ir.Place)
-		if !ok || p.Root != ir.RootVar || len(p.Path) > 0 {
-			continue
-		}
-		c, ok := consts[p.Name]
-		if !ok || c.Kind != ir.ConstString || c.Text == "" || strings.Contains(c.Text, "::") {
-			continue
-		}
-		if out == blk {
-			clone := *blk
-			clone.Instrs = slices.Clone(blk.Instrs)
-			out = &clone
-		}
-		call := *in.Call
-		call.Kind, call.Name, call.Callee = ir.CallFunction, strings.TrimPrefix(c.Text, `\`), nil
-		out.Instrs[i].Call = &call
-	}
-	return out
-}
-
-// constantOf returns the constant a value is in this function: a literal, or
-// a parameter that the variant being analyzed fixes.
-func (a *analysis) constantOf(v ir.Value) (ir.Const, bool) {
+// literal returns what is known of an argument from how it is written: the
+// constants of the function are in its code already.
+func (a *analysis) literal(v ir.Value) (known, bool) {
 	switch v := v.(type) {
 	case ir.Const:
-		return v, v.Kind != ir.ConstName && v.Kind != ir.ConstFloat
+		return knownConst(v)
 	case ir.Place:
-		if v.Root == ir.RootVar && len(v.Path) == 0 {
-			c, ok := a.u.consts[v.Name]
-			return c, ok
+		if v.IsTemp() && a.tempArrays[v.ID] {
+			return known{detail: typed, kind: "array"}, true
 		}
 	}
-	return ir.Const{}, false
+	return known{}, false
 }
 
 // request is a set of constants a call gives to a function.
 type request struct {
 	key    string // tells it from other sets
-	consts map[string]ir.Const
-	handed bool // the function passes one of them to another call
+	consts map[string]known
 }
 
 // constants returns the constants a call gives to the parameters of a
 // function that decide a branch; the key is empty when there are none.
 func (a *analysis) constants(t *unit, in *ir.Instr) request {
-	t.study.Do(func() { t.switches, t.passed = switchesOf(t.fn) })
+	t.study.Do(func() { t.switches = switchesOf(t.source) })
 	if len(t.switches) == 0 || t.fn.Kind == ir.FuncClosure || t.fn.Kind == ir.FuncArrow {
 		return request{}
 	}
@@ -354,24 +210,27 @@ func (a *analysis) constants(t *unit, in *ir.Instr) request {
 		}
 		given[params[0]] = v
 	}
-	r := request{consts: map[string]ir.Const{}}
+	r := request{consts: map[string]known{}}
 	var key strings.Builder
-	for _, i := range t.switches {
+	for _, s := range t.switches {
+		i := s.param
 		p := t.fn.Params[i]
-		var c ir.Const
-		known := false
-		if v, ok := given[i]; ok {
-			c, known = a.constantOf(v)
+		var k known
+		ok := false
+		if v, has := given[i]; has {
+			k, ok = a.literal(v)
 		} else if p.Default != nil {
-			c, known = *p.Default, true
+			k, ok = knownConst(*p.Default)
 		}
-		if !known {
+		if !ok {
 			key.WriteString("?\x00")
 			continue
 		}
-		r.consts[p.Name] = c
-		r.handed = r.handed || t.passed[p.Name]
-		key.WriteString(strconv.Itoa(int(c.Kind)) + c.Text + "\x00")
+		if s.typeOnly {
+			k = k.onlyType()
+		}
+		r.consts[p.Name] = k
+		key.WriteString(strconv.Itoa(int(k.detail)) + strconv.Itoa(int(k.c.Kind)) + k.c.Text + k.kind + "\x00")
 	}
 	if len(r.consts) == 0 {
 		return request{}
@@ -393,16 +252,12 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 	if len(t.variants) >= maxVariants {
 		return t
 	}
-	for local, param := range copiesOf(t.source) {
-		if c, ok := r.consts[param]; ok {
-			r.consts[local] = c
-		}
-	}
-	fn := settled(t.source, r.consts)
+	fn := eng.prog.fold(t.source, r.consts)
 	v := t
-	if r.handed || !slices.Equal(fn.Blocks, t.source.Blocks) {
-		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: withLoops(splitReturns(fn)), source: fn, sum: &summary{}, base: t, consts: r.consts}
+	if fn != t.source {
+		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: withLoops(splitReturns(fn)), source: fn, sum: &summary{}, base: t}
 		eng.prog.units = append(eng.prog.units, v)
+		eng.prog.findPrefixes([]*unit{v})
 	}
 	if t.variants == nil {
 		t.variants = map[string]*unit{}

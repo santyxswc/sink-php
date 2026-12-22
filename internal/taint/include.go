@@ -204,7 +204,7 @@ func cleanFragment(s string) string {
 func (a *analysis) visible(st state) state {
 	out := state{}
 	for k, c := range st {
-		if k != wildKey && !strings.HasPrefix(k, "$") && !strings.HasPrefix(k, "c:") {
+		if !strings.HasPrefix(k, wildKey) && !strings.HasPrefix(k, "$") && !strings.HasPrefix(k, "c:") {
 			continue
 		}
 		if c = c.mapFacts(func(f fact) fact { return f.sourced(a.all) }); !c.empty() {
@@ -309,8 +309,12 @@ func (a *analysis) findWrites() {
 	for _, blk := range a.fn.Blocks {
 		for i := range blk.Instrs {
 			switch in := &blk.Instrs[i]; {
+			case in.Op == ir.OpVarWrite && in.Name == byNames:
+				for _, p := range namesOf(in) {
+					a.written[a.key(p)] = true
+				}
 			case in.Op == ir.OpVarWrite:
-				a.written[wildKey] = true
+				a.written[wildKey+prefixOf(in)] = true
 			case in.Dst != nil && named(*in.Dst):
 				a.written[a.key(*in.Dst)] = true
 			}

@@ -24,19 +24,17 @@ type unit struct {
 	index int // position in file.Functions
 	fn    *ir.Function
 
-	// source is the function as the frontend gave it; fn is what is
-	// analyzed, with its loops made explicit (see loop.go).
+	// source is the function with its constants written in (see
+	// constant.go); fn is what is analyzed, with its loops made explicit
+	// (see loop.go).
 	source *ir.Function
 
 	// A variant is a function analyzed for some constant arguments: base is
-	// the function for any argument and consts the parameters it fixes (see
-	// variant.go). The function keeps its variants and the parameters that
-	// decide a branch.
+	// the function for any argument (see variant.go). The function keeps its
+	// variants and the parameters worth knowing.
 	base     *unit
-	consts   map[string]ir.Const
 	variants map[string]*unit
-	switches []int
-	passed   map[string]bool // parameters the function hands to other calls
+	switches []choice
 	study    sync.Once
 
 	sum      *summary
@@ -106,6 +104,11 @@ type program struct {
 	heirs     map[string][]string // the classes of the program that inherit from a class, of the program or not
 	opaques   map[string]bool     // the opaque classes (see object.go)
 	fixed     map[string]bool     // properties that an opaque class declares
+
+	refs      references      // the arguments that calls may change
+	globals   map[string]bool // the global variables that functions write
+	anyGlobal bool            // a function may write any of them
+	prefixes  []string        // the starts of the names variables are written by
 }
 
 // normName returns a function or class name the way the index stores it.
@@ -122,7 +125,7 @@ func methodName(fn *ir.Function) string {
 }
 
 // newProgram indexes the files.
-func newProgram(files []*ir.File) *program {
+func newProgram(files []*ir.File, workers int) *program {
 	p := &program{
 		byFile:    make(map[*ir.File][]*unit, len(files)),
 		funcs:     map[string][]*unit{},
@@ -143,7 +146,7 @@ func newProgram(files []*ir.File) *program {
 			if len(fn.Blocks) == 0 {
 				continue
 			}
-			u := &unit{id: len(p.units), file: file, index: i, fn: withLoops(splitReturns(fn)), source: fn, sum: &summary{}}
+			u := &unit{id: len(p.units), file: file, index: i, source: fn, sum: &summary{}}
 			units[i] = u
 			p.units = append(p.units, u)
 			if fn.Kind == ir.FuncNamed {
@@ -176,6 +179,7 @@ func newProgram(files []*ir.File) *program {
 		}
 	}
 	p.findOpaque()
+	p.prepare(workers)
 	return p
 }
 

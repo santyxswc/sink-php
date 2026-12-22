@@ -407,7 +407,7 @@ echo $name;
 
 ```console
 $ sink-php rules validate security
-ok: 7 kinds, 7 rules, 38 sources, 102 sinks, 192 sanitizers and propagators, 21 guards
+ok: 7 kinds, 7 rules, 38 sources, 102 sinks, 193 sanitizers and propagators, 21 guards
 $ sink-php scan --rules security t.php
 t.php:3:1: Untrusted data from `acme_input()` reaches `->run()` [php/sql-injection]
     $db->run("SELECT * FROM t WHERE n = '$name'");

@@ -52,6 +52,7 @@ type Location struct {
 type TraceStep struct {
 	Location Location
 	Message  string
+	Call     bool // the data goes into a function here
 }
 
 // Finding is one reported problem.
@@ -71,4 +72,8 @@ type Finding struct {
 	// Trace is the path of the data, from the source to the sink. It is
 	// empty for findings that are not about a flow.
 	Trace []TraceStep
+
+	// Related are the other places where the same flaw shows: the data goes
+	// in through the same call and is used there too.
+	Related []Location
 }

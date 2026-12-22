@@ -1707,7 +1707,7 @@ What the output shows:
 
 ## From findings to reports
 
-The taint analysis returns findings with a location, a message and a trace. The scan then reads the source lines of the files that have findings, drops the ones the source silences, gives each a fingerprint, drops the ones a baseline already has, and writes the rest as text or SARIF. The code is `finish` and `silenced` in `internal/app/scan.go`, the SARIF writer is `internal/adapters/report/sarif.go`, and the exit codes are in `cmd/sink-php/cli.go`.
+The taint analysis returns findings with a location, a message and a trace. The scan then reads the source lines of the files that have findings, drops the ones the source silences, gives each a fingerprint, lists together the ones that are the same flaw, drops the ones a baseline already has, and writes the rest as text or SARIF. The code is `finish` and `silenced` in `internal/app/scan.go`, the SARIF writer is `internal/adapters/report/sarif.go`, and the exit codes are in `cmd/sink-php/cli.go`.
 
 ### Suppression comments
 
@@ -1794,6 +1794,18 @@ $ grep -h -A1 partialFingerprints base.sarif
             "sinkPhpFlow/v1": "fa6cb8697f08e963de60163a"
 ```
 
+### One flaw, one finding
+
+A database class that runs a query, and prepares it again after an error, has two sinks for one text. The flaw is where the text was built, once. `group` in `internal/app/group.go` keeps the first of the findings that have the same rule, the same source and the same call that takes the data into the file of the sink, and lists where the others end:
+
+```text
+      also used at src/Database/Database.php:385
+```
+
+The call that counts is the last one that enters the file of the sink from another file. An application that hands the whole request to `$app->run($_REQUEST)` gets one finding for each file it goes wrong in and each way into it, not a single one. Findings whose data enters in the file of the sink are never joined: in a script, each `echo` is a place to fix. This makes a report shorter, not more precise: the places are the same ones.
+
+Suppression comments are applied before, to each place. The baseline is applied after, to the flaw.
+
 ### Baselines
 
 `--baseline report.sarif` reads the fingerprints of an earlier SARIF report, from `partialFingerprints` under the key `sinkPhpFlow/v1`. A finding whose fingerprint is in the set is not reported. It is counted in `findings in baseline` of `--stats`. The exit code depends on the findings that are left. The suffix `v1` in the key is the version of the computation above: a report with another key gives an empty set.
@@ -1831,6 +1843,7 @@ The baseline hides what is known. It does not change the analysis: a flow that t
 `--format sarif` writes SARIF 2.1.0. The run lists every rule of the model, with its CWE tag, precision and security severity. Each result has the rule id and level, the message, the location of the sink, and:
 
 * **`codeFlows`.** One code flow with one thread flow. Its locations are the steps of the trace, in order, each with the step text as its message. The first is the source and the last is the sink. PHP requests do not share the data the analysis follows, so there is one thread. A tool that shows code flows, such as GitHub Code Scanning, draws the path of the data.
+* **`relatedLocations`.** The other places that use the same data ([One flaw, one finding](#one-flaw-one-finding)).
 * **`partialFingerprints`.** The fingerprint under `sinkPhpFlow/v1`. Code Scanning uses it to recognize a result across commits.
 
 The run has one `invocation`, with `executionSuccessful` set and, in `toolExecutionNotifications`, what the scan left out. A report without results is then not read as "nothing found" when part of the input was never analyzed.

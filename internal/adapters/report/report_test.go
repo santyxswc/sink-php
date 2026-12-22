@@ -33,6 +33,7 @@ func sampleResult() app.Result {
 				End:   domain.Position{Line: 3, Column: 16},
 			},
 			Snippet: "echo $_GET['q'];",
+			Related: []domain.Location{{Path: "src/my page.php", Start: domain.Position{Line: 9, Column: 1}, End: domain.Position{Line: 9, Column: 5}}},
 		}},
 		Stats: app.Stats{Files: 1},
 	}
@@ -49,22 +50,23 @@ func TestSARIFStructure(t *testing.T) {
 		t.Fatalf("output is not JSON: %v", err)
 	}
 	checks := map[string]any{
-		"version":                                                            "2.1.0",
-		"runs.0.columnKind":                                                  "unicodeCodePoints",
-		"runs.0.tool.driver.name":                                            "sink-php",
-		"runs.0.tool.driver.version":                                         "1.2.3",
-		"runs.0.tool.driver.rules.0.id":                                      "php/reflected-xss",
-		"runs.0.tool.driver.rules.0.properties.tags.1":                       "external/cwe/cwe-79",
-		"runs.0.tool.driver.rules.0.properties.precision":                    "high",
-		"runs.0.tool.driver.rules.0.properties.security-severity":            "6.1",
-		"runs.0.tool.driver.rules.0.defaultConfiguration.level":              "error",
-		"runs.0.results.0.ruleId":                                            "php/reflected-xss",
-		"runs.0.results.0.ruleIndex":                                         float64(0),
-		"runs.0.results.0.level":                                             "error",
-		"runs.0.results.0.locations.0.physicalLocation.artifactLocation.uri": "src/my%20page.php",
-		"runs.0.results.0.locations.0.physicalLocation.region.startLine":     float64(3),
-		"runs.0.results.0.locations.0.physicalLocation.region.startColumn":   float64(6),
-		"runs.0.results.0.locations.0.physicalLocation.region.endColumn":     float64(16),
+		"version":                                                               "2.1.0",
+		"runs.0.columnKind":                                                     "unicodeCodePoints",
+		"runs.0.tool.driver.name":                                               "sink-php",
+		"runs.0.tool.driver.version":                                            "1.2.3",
+		"runs.0.tool.driver.rules.0.id":                                         "php/reflected-xss",
+		"runs.0.tool.driver.rules.0.properties.tags.1":                          "external/cwe/cwe-79",
+		"runs.0.tool.driver.rules.0.properties.precision":                       "high",
+		"runs.0.tool.driver.rules.0.properties.security-severity":               "6.1",
+		"runs.0.tool.driver.rules.0.defaultConfiguration.level":                 "error",
+		"runs.0.results.0.ruleId":                                               "php/reflected-xss",
+		"runs.0.results.0.ruleIndex":                                            float64(0),
+		"runs.0.results.0.level":                                                "error",
+		"runs.0.results.0.locations.0.physicalLocation.artifactLocation.uri":    "src/my%20page.php",
+		"runs.0.results.0.locations.0.physicalLocation.region.startLine":        float64(3),
+		"runs.0.results.0.locations.0.physicalLocation.region.startColumn":      float64(6),
+		"runs.0.results.0.locations.0.physicalLocation.region.endColumn":        float64(16),
+		"runs.0.results.0.relatedLocations.0.physicalLocation.region.startLine": float64(9),
 	}
 	for path, want := range checks {
 		if got := lookup(t, log, path); got != want {
@@ -174,6 +176,7 @@ func TestTextReport(t *testing.T) {
 	}
 	want := "src/my page.php:3:6: Value read from $_GET is written to the HTML response without escaping. [php/reflected-xss]\n" +
 		"    echo $_GET['q'];\n" +
+		"      also used at src/my page.php:9\n" +
 		"\n" +
 		"1 finding in 1 file\n"
 	if buf.String() != want {

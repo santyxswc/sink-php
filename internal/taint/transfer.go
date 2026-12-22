@@ -1356,7 +1356,7 @@ func (a *analysis) through(span ir.Span, f fact, sinks []sinkReach, desc string,
 	if !a.report || len(f) == 0 {
 		return
 	}
-	pass := domain.TraceStep{Location: a.loc(span), Message: "passed to `" + desc + "`"}
+	pass := domain.TraceStep{Location: a.loc(span), Message: "passed to `" + desc + "`", Call: true}
 	for _, r := range sinks {
 		for _, it := range f {
 			how := carry(it.kinds, r.how) & planes(r.kind)

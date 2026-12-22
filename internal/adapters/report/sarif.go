@@ -131,6 +131,9 @@ type sarifResult struct {
 	Locations []sarifLocation `json:"locations"`
 	CodeFlows []sarifCodeFlow `json:"codeFlows,omitempty"`
 
+	// RelatedLocations are the other places that use the same data.
+	RelatedLocations []sarifLocation `json:"relatedLocations,omitempty"`
+
 	// PartialFingerprints lets Code Scanning, and a later scan with
 	// --baseline, recognize the result after the code around it moved.
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
@@ -266,6 +269,11 @@ func (s SARIF) Report(w io.Writer, r app.Result) error {
 				flow.Locations = append(flow.Locations, sarifThreadFlowLocation{Location: loc})
 			}
 			result.CodeFlows = []sarifCodeFlow{{ThreadFlows: []sarifThreadFlow{flow}}}
+		}
+		for _, at := range f.Related {
+			loc := physicalLocation(at)
+			loc.Message = &sarifText{Text: "the same data is used here"}
+			result.RelatedLocations = append(result.RelatedLocations, loc)
 		}
 		run.Results = append(run.Results, result)
 	}

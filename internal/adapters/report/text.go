@@ -37,6 +37,9 @@ func (Text) Report(w io.Writer, r app.Result) error {
 			fmt.Fprintf(out, "      %d. %s:%d  %s\n", i+1, printable(step.Location.Path), step.Location.Start.Line,
 				printable(step.Message))
 		}
+		for _, loc := range f.Related {
+			fmt.Fprintf(out, "      also used at %s:%d\n", printable(loc.Path), loc.Start.Line)
+		}
 	}
 	if len(r.Findings) > 0 {
 		fmt.Fprintln(out)

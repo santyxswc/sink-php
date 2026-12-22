@@ -1257,10 +1257,29 @@ show.php:6:9: Untrusted data from `$_POST["name"]` reaches `echo` [php/reflected
 `age` was cast to a number and `posts` is another table, so the last two `echo` are not reported. A variable such as `$query` is given one text after another in the same function; a call runs the text given last before it in its block, and when the block gives none, any of the texts of the function. Its limits:
 
 * The table must be written in the text. A table name built from a prefix variable, a query made by a query builder or an ORM, and a query whose text comes from another function are not read.
-* Prepared statements store nothing: the values are bound later, in another call.
+* Prepared statements are followed inside one function, from the variable that holds the statement (below). A statement kept in a property, or prepared in one function and run in another, stores nothing.
 * The row is one value. `SELECT name, comment` followed by `$row[0]` reads both columns, so a clean column read next to a tainted one is reported.
 * Columns are matched by name, without the schema: two tables of the same name are one, and an alias in the select list (`a AS b`) is read as the column `a`.
 * As with the session, the order of requests is not known and nothing is ever removed.
+
+**Prepared statements.** The text of a prepared `INSERT` or `UPDATE` has placeholders where the values go, and the values come in another call. `internal/taint/prepared.go` puts them together: each placeholder outside quotes (`?`, `:name`, `$1`) becomes a value mark like the ones of concatenated values, and a call on the statement says what fills it.
+
+| Call | Fills |
+| --- | --- |
+| `execute([...])`, `mysqli_stmt_execute($s, [...])` | Each placeholder with the element of its position or name. |
+| `bindValue($k, $v)` | The placeholder `$k`, which must be a constant. |
+| `bindParam($k, $v)`, `bind_param($types, ...)`, `mysqli_stmt_bind_param($s, $types, ...)` | The same, by reference: the variable is read at this call and again when the statement runs. |
+| A SQL sink with an argument after the query, such as `DB::insert($sql, [...])` | Each placeholder with the element of that array. |
+
+```php
+<?php
+$stmt = $db->prepare("INSERT INTO posts (title, views) VALUES (:title, :views)");
+$stmt->bindParam(':title', $title);
+$title = $_POST['title'];
+$stmt->execute();
+```
+
+There is no SQL injection here, and none is reported. But the title goes to the entry `posts.title` as it was sent, and a page that prints it without escaping is reported. A prepared `SELECT` needs nothing special: its text is read at `prepare()`, and the rows are taken from the statement. Values added in a loop over an array with computed keys are not told apart by placeholder.
 
 * **Output through parameters.** A callee does not write back to its arguments. Only the receiver is updated. Taint that a function stores in an object it receives as a parameter, or in a by-reference parameter, is lost to the caller. The exception is a function of the model with a flow to `arg[N]`.
 * **Functions do not write globals.** `global $x; $x = ...` in a function does not reach the store. Static properties are tracked inside one function and through includes, not between functions.

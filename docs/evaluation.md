@@ -400,8 +400,9 @@ text of each query at a SQL sink, keeps the request data that an `INSERT` or
 `UPDATE` writes by table and column, and gives the result of a `SELECT` what
 its columns hold. What remains:
 
-* Prepared statements. The query text holds `?` and the values are bound
-  with `mysqli_stmt_bind_param()`, which is not read. `bac/source/high.php:92-97`
+* Prepared statements, in v0.5.0. The query text holds `?` and the values are
+  bound with `mysqli_stmt_bind_param()`, which v0.5.0 does not read; the code
+  after it does ([below](#after-v050)). `bac/source/high.php:92-97`
   writes `X-Forwarded-For` into `bac_log` this way; the access log at
   `bac/index.php:71` is still reported, through the writes of the low and
   medium levels.
@@ -493,6 +494,18 @@ database tables and the messages of failed queries.
   reported them and `sink-php` did not. The model was added afterwards
   ([Exceptions carry no taint, with one exception](design.md#what-the-analysis-does-not-do)). The
   other 91 findings and their verdicts are the same.
+
+### After v0.5.0
+
+The tables of this page are those of v0.5.0. The code after it also reads the
+values bound to prepared statements, and reports 97 findings: 3 TPs more, all
+XSS at `dvwaPage.inc.php:389` through the access log of `bac/index.php:71`.
+`X-Forwarded-For` is stored by the prepared `INSERT` of
+`bac/source/high.php:97` and by the two of `bac/source/impossible.php:211` and
+`:257`. A prepared statement stops the SQL injection of the lower levels, but
+the header is stored as it was sent, and the log prints it raw: the
+"impossible" level has a stored XSS too. The location was already found
+through the low and medium levels, so the counts by location do not change.
 
 ## Comparison with Psalm and Semgrep
 

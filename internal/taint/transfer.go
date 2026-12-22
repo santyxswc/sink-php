@@ -58,6 +58,8 @@ type analysis struct {
 	kept     map[string]*kept       // request data stored in variables that outlive the request
 	texts    map[string][]*ir.Instr // what gives each variable a text, for the queries (see store.go)
 	textAt   map[*ir.Instr]textPos  // where each instruction stands
+	prepared map[string][]*ir.Instr // the calls that prepare the statement each variable holds
+	bound    map[string][]*binding  // what is bound by reference to the statement of each variable
 	throwers map[string][]*ir.Instr // the queries whose failure each catch variable holds
 
 	concats map[int]*ir.Instr // temporaries built by concatenation, for include paths
@@ -1191,6 +1193,8 @@ func keep(f fact, kinds Kinds) fact {
 // when the program declares them, through the model otherwise, and as
 // unknown code when neither knows the callee.
 func (a *analysis) call(e *env, in *ir.Instr) {
+	// Values bound by reference are read before the call may change them.
+	a.bind(e, in)
 	a.invoke(e, in)
 	// The result of a query holds what earlier requests stored in the
 	// columns it reads.

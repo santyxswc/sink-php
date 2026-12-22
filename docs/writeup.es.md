@@ -60,7 +60,7 @@ Para la sesión, una escritura en `$_SESSION['id']` en cualquier archivo se guar
 
 Para la base de datos, el análisis lee el texto de las consultas. Un `INSERT` o un `UPDATE` guarda los hechos que escribe por tabla y columna; un `SELECT` devuelve lo que contienen sus columnas. El escape de SQL se deshace al guardar, porque la base de datos almacena el texto original.
 
-Es una aproximación. No sabe qué petición llegó primero ni si la fila se borró. Supone que lo que se puede guardar se puede leer, que es la suposición útil cuando se buscan fallas. Todavía no lee sentencias preparadas, constructores de consultas ni ORM.
+Es una aproximación. No sabe qué petición llegó primero ni si la fila se borró. Supone que lo que se puede guardar se puede leer, que es la suposición útil cuando se buscan fallas. La versión 0.5.0 no lee sentencias preparadas, constructores de consultas ni ORM.
 
 ## Tres errores
 

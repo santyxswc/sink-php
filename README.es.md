@@ -202,7 +202,7 @@ El analizador también se ejecuta sobre ocho vulnerabilidades publicadas y corre
 
 sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa que el código sea seguro. Vacíos conocidos:
 
-- Los flujos de segundo orden se siguen por `$_SESSION` y por las tablas de la base de datos cuyos `INSERT`, `UPDATE` y `SELECT` están escritos en el código. No se siguen por constructores de consultas, ORM, sentencias preparadas ni archivos.
+- Los flujos de segundo orden se siguen por `$_SESSION` y por las tablas de la base de datos cuyos `INSERT`, `UPDATE` y `SELECT` están escritos en el código. Las sentencias preparadas se siguen dentro de una función. No se siguen por constructores de consultas, ORM ni archivos.
 - No analiza XSS en el DOM ni JavaScript.
 - No se sigue el contexto HTML. El contexto de comillas en SQL se lee solo donde una cadena se construye con `.`, `.=` o interpolación: `sprintf`, `str_replace` y `strtr` no se leen, así que un valor escapado para una cadena entre comillas y colocado por ellas se trata como seguro. Solo cuentan las comillas simples y dobles, y los comentarios SQL no se interpretan.
 - No entiende la validación hecha mediante variables auxiliares ni validadores definidos por el usuario.
@@ -224,13 +224,13 @@ Hecho:
 - Evaluación sobre DVWA.
 - Contexto de comillas en SQL para las funciones de escape.
 - Benchmark contra Psalm y Semgrep CE sobre DVWA y sobre las reproducciones de CVE.
-- Flujos de segundo orden por la sesión y por las tablas de la base de datos.
+- Flujos de segundo orden por la sesión y por las tablas de la base de datos, también con sentencias preparadas.
 - Releases con checksums, lista de materiales y atestaciones firmadas.
 
 Siguiente:
 
 - Benchmark contra Psalm y Semgrep CE sobre el código publicado de los proyectos de las CVE.
-- Flujos de segundo orden por sentencias preparadas y constructores de consultas.
+- Flujos de segundo orden por constructores de consultas.
 - Revisión de los hallazgos en proyectos reales grandes.
 - La 1.0.
 

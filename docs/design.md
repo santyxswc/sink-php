@@ -445,7 +445,7 @@ A fact tells at most 8 origins apart per label. Taint from a further origin is a
 
 Joining two facts unites the kinds of items with the same label and origin and keeps the provenance of the item that was there first.
 
-**Cells and fields.** A `cell` is the taint of one variable: a `whole` fact for the value as a whole, and a list of fields written one by one. The analysis is field sensitive one level deep.
+**Cells and fields.** A `cell` is the taint of one variable: a `whole` fact for the value as a whole, and a list of fields written one by one. The analysis is field sensitive one level deep, and two for the properties of an object that a field holds.
 
 | Accessor | Treated as |
 | --- | --- |
@@ -453,11 +453,14 @@ Joining two facts unites the kinds of items with the same label and origin and k
 | `Class::$name` | field `::name` |
 | `$a['key']`, `$a[3]` with a constant key | field `[key`, `[3` |
 | `$a[$k]`, `$a[]`, `$o->$p` | no field: the whole value |
-| `$a['x']['y']` and deeper | the first field, `[x`: the deeper path adds to it |
+| `$this->db->name`, `$_SESSION['user']->name` | the property `->name` nested in the field `->db` or `[user` |
+| `$a['x']['y']` and any deeper path | the last field above that the path goes through: what is deeper adds to it |
 
 Reading a field returns the whole fact joined with the fact of that field, so taint written to the array as a whole is seen through every key. Reading with a computed key returns everything reachable from the variable. Writing to a field replaces it, unless the path is deeper than one level, in which case it adds. Writing to the whole variable replaces the cell. Writing through a computed key or an append adds to the whole fact.
 
-A cell tracks at most 16 fields. A field written past that bound is joined into the whole fact. When a join would exceed the bound, all fields fold into the whole fact. A field that the whole fact already covers is not kept, which also keeps this fold from undoing itself on the next join.
+Assigning an object to a field, or a field that holds an object to a variable, keeps its properties apart; the stores that outlive a request keep them too. Reading a field that holds an object, as one value, returns the taint of all its properties.
+
+A cell tracks at most 16 fields. Past that bound the nested properties first fold into the field they are in; if that is not enough, a new field is joined into the whole fact, and a join folds all fields into it. A field that the whole fact already covers is not kept, which also keeps this fold from undoing itself on the next join.
 
 **State.** A `state` maps a variable to its cell. Only tainted variables have an entry. Keys are `$name` for variables, `t<N>` and `m<N>` for temporaries and merge locals, `c:class::name` for static properties, and `*` for the wildcard entry ([Transfer functions](#transfer-functions)). Keys that start with `g:` are not taint: they are validation guards, and a state joins them by a different rule ([Validation guards](#validation-guards)).
 
@@ -988,7 +991,7 @@ $t->show('name');
 Only the `echo` is reported. Three things keep an object whole:
 
 * A class with `__get()` or `offsetGet()`, its own or inherited: reading `$o->name` runs code that may return any property.
-* An object held in a property, an element of an array or the session: fields are told apart one level deep, so `$this->db->a` and `$this->db->b` are both `$this->db`.
+* An object more than one level inside another: `$this->db->a` and `$this->db->b` are told apart, `$this->app->db->a` and `$this->app->db->b` are both `$this->app->db`.
 * An object that a function returns or receives as a parameter. Its properties are told apart again inside its own methods, but the caller hands over their joined taint.
 
 **Applying a summary.** At a call, for each target function:
@@ -1178,7 +1181,7 @@ callee.php:4:3: Untrusted data from `$_POST["m"]` reaches `echo` [php/reflected-
 * **Quoting context is read only where a string is built.** `.`, `.=` and interpolation place an escaped value; `sprintf`, `vsprintf`, `str_replace` and `strtr` do not. The other limits are in [Quoting context](#quoting-context).
 * **`+` on arrays is clean.** Binary operators give clean data, although `+` joins arrays.
 * **No aliasing.** `$b =& $a` is a copy at that point. A later write through one name is not seen through the other. Assigning an object copies its cell.
-* **Fields one level deep.** `$a['x']['y']` and `$a['x']['z']` are one field. Fields written inside a method are summarized as the object as a whole.
+* **Arrays one level deep.** `$a['x']['y']` and `$a['x']['z']` are one field. The properties of an object in a field are told apart ([Abstract values](#abstract-values)), and no deeper than that.
 * **Callbacks.** A closure passed to `array_map` or `usort`, or stored in an array or a property, is not called by the analysis: only a variable that holds one closure is followed. Data a closure captures that depends on the parameters of the creating function is dropped.
 **The session.** `$_SESSION` outlives the request: one script keeps a value in it and another script, run by a later request, reads it. The analysis has a store for it, with one entry for each element and one for the variable as a whole. Request data written to `$_SESSION['k']`, in any function of any file, goes to the entry `k`. A read of `$_SESSION['k']` sees what the code before it wrote in the same function, joined with the entry `k` of the store; a read with a key that is not written in the code sees every entry. The trace goes from the source in the script that kept the value to the sink in the script that read it.
 

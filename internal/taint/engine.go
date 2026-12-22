@@ -373,7 +373,16 @@ func (k *kept) read(name string, known bool) fact {
 		return nil
 	}
 	if known {
-		return join(k.whole, k.fields[name])
+		out := k.whole
+		if base, ok := outer(name); ok {
+			out = join(out, k.fields[base])
+		}
+		for _, n := range sortedKeys(k.fields) {
+			if within(n, name) {
+				out = join(out, k.fields[n])
+			}
+		}
+		return out
 	}
 	out := k.whole
 	for _, n := range sortedKeys(k.fields) {

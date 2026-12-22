@@ -209,7 +209,7 @@ sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa qu
 - Las funciones dinámicas se aproximan: `$$x`, `eval`, reflexión, llamadas dinámicas e includes sin directorio constante.
 - No se siguen referencias ni alias (`&$x`).
 - Laravel es el único framework modelado.
-- La precisión en aplicaciones grandes es baja. En una muestra al azar de 60 hallazgos de la v0.5.0 en dos proyectos reales, ninguno era un verdadero positivo. La causa principal está corregida en `main`, que reporta un 70 % menos de hallazgos en uno y un 23 % menos en el otro; el resto está [listado con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
+- La precisión en aplicaciones grandes es baja. En una muestra al azar de 60 hallazgos de la v0.5.0 en dos proyectos reales, ninguno era un verdadero positivo. La causa principal está corregida en `main`, que reporta un 70 % menos de hallazgos en uno y un 57 % menos en el otro; el resto está [listado con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
 
 Consulta [docs/design.md](docs/design.md) y [docs/evaluation.md](docs/evaluation.md) para la lista completa.
 

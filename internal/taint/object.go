@@ -146,27 +146,146 @@ func (a *analysis) own(p ir.Place, prop string, whole fact) fact {
 	return out
 }
 
+// fieldPath returns the name of the field an access path ends in, as cells
+// know it: the first step, and the second when it is a property. The name is
+// empty when the first step is not known. exact is false when the path goes
+// deeper than the name.
+func fieldPath(path []ir.Accessor) (name string, exact bool) {
+	if len(path) == 0 {
+		return "", true
+	}
+	name, ok := fieldName(path[0])
+	if !ok {
+		return "", false
+	}
+	if len(path) > 1 {
+		if prop, ok := fieldName(path[1]); ok && strings.HasPrefix(prop, "->") {
+			return name + nested + prop, len(path) == 2
+		}
+	}
+	return name, len(path) == 1
+}
+
+// property returns the place of a property of an object.
+func property(object ir.Place, prop string) ir.Place {
+	path := append([]ir.Accessor(nil), object.Path...)
+	for _, name := range strings.Split(prop, nested) {
+		path = append(path, ir.Accessor{Kind: ir.AccProp, Name: strings.TrimPrefix(name, "->")})
+	}
+	object.Path = path
+	return object
+}
+
 // propertyFact returns what a property of the receiver of a call holds;
-// wholeObject asks for everything reachable from it. An object that is
-// itself an element or a property is not told apart further.
-func (a *analysis) propertyFact(e *env, recv ir.Value, flat fact, prop string) fact {
+// wholeObject asks for everything reachable from it.
+func (a *analysis) propertyFact(e *env, recv ir.Value, flat fact, prop string, span ir.Span) fact {
 	p, ok := recv.(ir.Place)
-	if !ok || prop == wholeObject || len(p.Path) != 0 || a.source(p) != nil {
+	if !ok || prop == wholeObject || a.source(p) != nil {
 		return flat
 	}
-	c := a.cellOf(e, p)
-	return a.guarded(e, p, join(a.own(p, prop, c.whole), c.field(prop)))
+	q := property(p, prop)
+	if a.objectSource(q) != 0 {
+		return flat
+	}
+	return a.guarded(e, p, a.readRaw(e, q, span))
 }
 
 // writeProperty adds taint to a property of the receiver of a call.
 func (a *analysis) writeProperty(e *env, recv ir.Value, prop string, f fact) {
-	p, ok := recv.(ir.Place)
-	if ok && prop != wholeObject && len(p.Path) == 0 {
-		p.Path = []ir.Accessor{{Kind: ir.AccProp, Name: strings.TrimPrefix(prop, "->")}}
-		a.weakWrite(e, p, f)
-		return
+	if p, ok := recv.(ir.Place); ok && prop != wholeObject && a.source(p) == nil {
+		recv = property(p, prop)
 	}
 	a.weakWrite(e, recv, f)
+}
+
+// moveObject copies an object between a variable and a field, an element of
+// the session for one, with its properties apart. It reports false when the
+// value is not such an object, and has then done nothing.
+func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
+	if a.source(dst) != nil || a.source(src) != nil {
+		return false
+	}
+	if len(src.Path) == 0 && len(dst.Path) == 1 {
+		return a.putObject(e, dst, a.cellOf(e, src).mapFacts(func(f fact) fact { return a.guarded(e, src, f) }), span)
+	}
+	if len(src.Path) != 1 || len(dst.Path) != 0 || a.objectSource(src) != 0 {
+		return false
+	}
+	base, _ := fieldPath(src.Path)
+	if base == "" {
+		return false
+	}
+	props := map[string]bool{}
+	note := func(name string) {
+		if in, ok := outer(name); ok && in == base {
+			props[name[len(base)+len(nested):]] = true
+		}
+	}
+	c := a.cellOf(e, src)
+	whole := a.own(src, base, c.whole)
+	for _, ff := range c.fields {
+		note(ff.name)
+		if ff.name == base {
+			whole = join(whole, ff.f)
+		}
+	}
+	if store := a.eng.stored[src.Name]; store != nil && src.Root == ir.RootVar && a.eng.stores[src.Name] {
+		for name := range store.fields {
+			note(name)
+		}
+		a.eng.storeReaders[a.u] = struct{}{}
+		kept := join(store.whole, store.fields[base])
+		whole = join(whole, kept.step(a.path, span, "read back from `"+shown(src)+"`, where an earlier request kept it"))
+	}
+	if len(props) == 0 {
+		return false
+	}
+	out := cell{whole: whole}
+	for _, prop := range sortedKeys(props) {
+		if f := a.readRaw(e, property(src, prop), span); !covers(whole, f) {
+			out = out.withField(prop, f, true)
+		}
+	}
+	a.unguard(e, dst)
+	out = out.mapFacts(func(f fact) fact {
+		f = a.guarded(e, src, f)
+		if named(dst) {
+			f = f.step(a.path, span, "assigned to `"+dst.String()+"`")
+		}
+		return f
+	})
+	e.set(a.key(dst), out)
+	return true
+}
+
+// putObject stores an object in a field of a variable with its properties
+// apart. It reports false when the value has no properties to tell apart or
+// the field is not known, and has then done nothing.
+func (a *analysis) putObject(e *env, dst ir.Place, c cell, span ir.Span) bool {
+	if name, exact := fieldPath(dst.Path); name == "" || !exact || len(dst.Path) != 1 || a.source(dst) != nil {
+		return false
+	}
+	rest := cell{whole: c.whole}
+	var props []fieldFact
+	for _, ff := range folded(c.fields) {
+		if strings.HasPrefix(ff.name, "->") {
+			props = append(props, ff)
+		} else {
+			rest.whole = join(rest.whole, ff.f)
+		}
+	}
+	if len(props) == 0 {
+		return false
+	}
+	a.write(e, dst, rest.whole, span)
+	for _, ff := range props {
+		f := ff.f
+		if named(dst) {
+			f = f.step(a.path, span, "assigned to `"+dst.String()+"`")
+		}
+		a.weakWrite(e, property(dst, ff.name), f)
+	}
+	return true
 }
 
 // leaveObject records in the summary what the function leaves in $this.

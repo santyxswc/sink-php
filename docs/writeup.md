@@ -87,7 +87,7 @@ Read this with care:
 - DVWA is the application `sink-php` was improved against, version after version. Its first run found 16 of the 25 intended weaknesses; this one finds 22. The other two tools ran with their defaults and had no such chance.
 - Three of the locations were found by Psalm first. The model for them was written after seeing that.
 - DVWA is old-style PHP without a framework or an autoloader, which hurts Psalm more than a modern project would.
-- On large real projects the result is much worse. `sink-php` 0.5.0 reports 1,459 findings on TorrentPier 2.8.8 and 721 on Admidio 5.0.8. In a random sample of 30 from each, read by hand, none was a true positive. Most came from one simplification: a method saw the object it runs on as a single value, so what one property stored came out of another. Telling properties apart brings the counts to 436 and 558, and [the other causes](evaluation.md#large-real-projects) are still open.
+- On large real projects the result is much worse. `sink-php` 0.5.0 reports 1,459 findings on TorrentPier 2.8.8 and 721 on Admidio 5.0.8. In a random sample of 30 from each, read by hand, none was a true positive. Most came from one simplification: a method saw the object it runs on as a single value, so what one property stored came out of another. Telling properties apart brings the counts to 436 and 308, and [the other causes](evaluation.md#large-real-projects) are still open.
 
 The Laravel framework is the check in the other direction: 3,214 files of code with no intended flaw, and 0 findings.
 

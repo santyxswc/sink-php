@@ -40,10 +40,13 @@ type analysis struct {
 	input  Kinds // what an input of the function starts with: every kind, escaped or not (see quote.go)
 	copied int   // entries of the states copied so far, at joins and at the first write of a block
 
-	// props are the properties of $this that have a label, in the order
-	// they were met (see object.go).
-	props      []string
-	propLabels map[string]int
+	// slots are the fields of the inputs that have a label, in the order
+	// they were met (see flow.go).
+	slots      []slot
+	slotLabels map[slot]int
+	draft      draft
+
+	reassigned map[string]bool // variables that are assigned as a whole
 
 	calls       int // calls to functions of the program
 	readsStore  bool
@@ -59,7 +62,6 @@ type analysis struct {
 	// report is set for the pass that runs after the fixpoint: only then
 	// are sinks checked and the summary built.
 	report   bool
-	sum      *summary
 	found    []finding
 	closures map[int]state          // what the closures created here capture, by index in file.Functions
 	entries  map[*unit]state        // what the files included here start from
@@ -76,7 +78,6 @@ type analysis struct {
 	written map[string]bool   // top-level code: the variables it assigns
 
 	refine    map[int][]refinement // what the branch at the end of a block says, by block
-	deadEnds  map[int]bool         // blocks that call a function that never returns
 	guardKeys map[string][]string  // the guards there may be about each variable
 }
 
@@ -90,13 +91,9 @@ func newAnalysis(eng *Engine, u *unit) *analysis {
 		entries:   map[*unit]state{},
 		views:     map[int][]*unit{},
 		written:   map[string]bool{},
-		sum: &summary{
-			paramToReturn: make([]Kinds, len(u.fn.Params)),
-			object:        newObjectFlow(len(u.fn.Params)),
-			paramSinks:    make([][]sinkReach, len(u.fn.Params)),
-		},
 	}
 	a.inferTypes()
+	a.findChanges()
 	a.findGuards()
 	if u.fn.Kind == ir.FuncMain {
 		a.findWrites()
@@ -119,33 +116,9 @@ func (a *analysis) run() outcome {
 		}
 		a.terminator(e, &blk.Term)
 	}
-	sortSinks := func(list []sinkReach) []sinkReach {
-		sort.SliceStable(list, func(i, j int) bool {
-			x, y := list[i], list[j]
-			if x.loc.Path != y.loc.Path {
-				return x.loc.Path < y.loc.Path
-			}
-			if x.loc.Start != y.loc.Start {
-				if x.loc.Start.Line != y.loc.Start.Line {
-					return x.loc.Start.Line < y.loc.Start.Line
-				}
-				return x.loc.Start.Column < y.loc.Start.Column
-			}
-			return x.kind < y.kind
-		})
-		if len(list) > maxSinksPerInput {
-			list = list[:maxSinksPerInput]
-		}
-		return list
-	}
-	for prop, sinks := range a.sum.object.sinks {
-		a.sum.object.sinks[prop] = sortSinks(sinks)
-	}
-	for i := range a.sum.paramSinks {
-		a.sum.paramSinks[i] = sortSinks(a.sum.paramSinks[i])
-	}
+	coarse := a.u.coarse || len(a.draft.moves) > maxMoves
 	return outcome{
-		sum: a.sum, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, kept: a.kept,
+		sum: a.draft.finish(coarse), coarse: coarse, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, kept: a.kept,
 		calls: a.calls, notSolved: err != nil, readsStore: a.readsStore, readsGlobal: a.readsGlobal,
 	}
 }
@@ -166,11 +139,16 @@ func (a *analysis) Entry() state {
 		// A closure is summarized over its parameters like any function,
 		// for the calls that are known to reach it.
 		for i, p := range a.fn.Params {
-			st["$"+p.Name] = cell{whole: fact{{label: labelParam + i, kinds: a.input}}}
+			if !scalarType(p.Type) {
+				st["$"+p.Name] = cell{whole: fact{{label: labelParam + i, kinds: a.input}}}
+			}
 		}
 	case ir.FuncNamed, ir.FuncMethod:
 		entry := a.entryPoint()
 		for i, p := range a.fn.Params {
+			if scalarType(p.Type) {
+				continue // PHP converts the value, or refuses it
+			}
 			f := fact{{label: labelParam + i, kinds: a.input}}
 			if entry != nil && fromRequest(p) {
 				// The framework fills this parameter from the request.
@@ -277,17 +255,30 @@ func (a *analysis) hasThis() bool {
 // the flow: $this, parameters declared with a class, and variables that
 // are only ever assigned "new C" for one C.
 func (a *analysis) inferTypes() {
-	a.tempTypes = map[int]string{}
-	a.varTypes = map[string]string{}
+	a.tempTypes, a.varTypes = map[int]string{}, map[string]string{}
+	// The class that a method returns is known once that of its object is:
+	// each pass finds the types that the one before made certain.
+	for range maxTypePasses {
+		known := len(a.tempTypes) + len(a.varTypes)
+		a.inferTypesOnce()
+		if len(a.tempTypes)+len(a.varTypes) == known {
+			break
+		}
+	}
+}
+
+// inferTypesOnce works out the types from the ones known so far.
+func (a *analysis) inferTypesOnce() {
+	tempTypes, varTypes := map[int]string{}, map[string]string{}
 	a.tempFuncs = map[int]int{}
 	a.varFuncs = map[string]int{}
 	notOneFunc := map[string]bool{}
 	unsure := map[string]bool{}
 	candidate := func(name, class string) {
-		if old, ok := a.varTypes[name]; class == "" || (ok && old != class) {
+		if old, ok := varTypes[name]; class == "" || (ok && old != class) {
 			unsure[name] = true
 		}
-		a.varTypes[name] = class
+		varTypes[name] = class
 	}
 	for _, p := range a.fn.Params {
 		if p.ByRef || p.Variadic {
@@ -307,11 +298,13 @@ func (a *analysis) inferTypes() {
 			switch {
 			case in.Op == ir.OpCall && in.Call.Kind == ir.CallNew:
 				class = normName(in.Call.Class)
+			case in.Op == ir.OpCall:
+				class = a.resultClass(in.Call)
 			case in.Op == ir.OpClosure:
 				closure = in.Func
 			case in.Op == ir.OpAssign:
 				if p, ok := in.Args[0].(ir.Place); ok && p.IsTemp() {
-					class = a.tempTypes[p.ID]
+					class = tempTypes[p.ID]
 					if f, isFunc := a.tempFuncs[p.ID]; isFunc {
 						closure = f
 					}
@@ -320,7 +313,7 @@ func (a *analysis) inferTypes() {
 			switch in.Dst.Root {
 			case ir.RootTemp:
 				if class != "" {
-					a.tempTypes[in.Dst.ID] = class
+					tempTypes[in.Dst.ID] = class
 				}
 				if closure >= 0 {
 					a.tempFuncs[in.Dst.ID] = closure
@@ -337,13 +330,108 @@ func (a *analysis) inferTypes() {
 		}
 	}
 	for name := range unsure {
-		delete(a.varTypes, name)
+		delete(varTypes, name)
 	}
 	for name := range notOneFunc {
 		delete(a.varFuncs, name)
 	}
 	if a.fn.Class != "" {
-		a.varTypes["this"] = normName(a.fn.Class)
+		varTypes["this"] = normName(a.fn.Class)
+	}
+	a.tempTypes, a.varTypes = tempTypes, varTypes
+}
+
+// maxTypePasses bounds how long a chain of calls the types are followed
+// through: $a = f(); $b = $a->g(); $c = $b->h() takes one pass for each.
+const maxTypePasses = 4
+
+// resultClass returns the class of what a call returns when the functions it
+// runs are certain and declare it, or "".
+func (a *analysis) resultClass(c *ir.Call) string {
+	if c.Partial {
+		return ""
+	}
+	var targets []*unit
+	switch c.Kind {
+	case ir.CallFunction:
+		targets = a.targets(c)
+	case ir.CallMethod, ir.CallStatic:
+		class := normName(c.Class)
+		if c.Kind == ir.CallMethod {
+			class = a.declaredType(c.Receiver)
+		}
+		if class != "" {
+			targets = a.eng.prog.findMethod(class, strings.ToLower(c.Name))
+		}
+		if len(targets) == 0 && c.Kind == ir.CallMethod && strings.EqualFold(c.Name, "prepare") &&
+			(class != "" && !a.eng.prog.hasClass(class) || class == "" && len(a.eng.prog.methods["prepare"]) == 0) {
+			return "pdostatement"
+		}
+	}
+	class := ""
+	for i, t := range targets {
+		if result := normName(t.fn.Result); result == "" || i > 0 && result != class {
+			return ""
+		} else {
+			class = result
+		}
+	}
+	return class
+}
+
+// findChanges finds the variables the function assigns as a whole. A
+// parameter that is not one of them holds what the caller passed.
+func (a *analysis) findChanges() {
+	a.reassigned = map[string]bool{}
+	note := func(v ir.Value) {
+		if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar && len(p.Path) == 0 {
+			a.reassigned[p.Name] = true
+		}
+	}
+	for _, blk := range a.fn.Blocks {
+		for i := range blk.Instrs {
+			in := &blk.Instrs[i]
+			if in.Dst != nil {
+				note(*in.Dst)
+			}
+			switch in.Op {
+			case ir.OpAssignRef, ir.OpClosure, ir.OpOpaque:
+				// The variable may change under another name.
+				for _, v := range in.Args {
+					note(v)
+				}
+			case ir.OpVarWrite:
+				for _, p := range a.fn.Params {
+					note(ir.Var(p.Name))
+				}
+			case ir.OpConstruct:
+				if in.Name == "unset" {
+					for _, v := range in.Args {
+						note(v)
+					}
+				}
+			case ir.OpCall:
+				for _, t := range a.u.callees[in] {
+					for j, v := range in.Args {
+						for _, p := range bind(t.fn, in.Call, j) {
+							if t.fn.Params[p].ByRef {
+								note(v)
+							}
+						}
+					}
+				}
+				k, _ := a.callee(in.Call)
+				for _, fl := range a.eng.flows[k] {
+					if fl.To.Kind == PosArg {
+						for _, j := range argsAt(in, fl.To.Index, "") {
+							if j < len(in.Args) {
+								note(in.Args[j])
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -371,9 +459,13 @@ func (a *analysis) closureOf(v ir.Value) *unit {
 
 // typeOf returns the class of a value when it is certain and the program
 // or the model knows the class; otherwise "".
-func (a *analysis) typeOf(v ir.Value) string {
+func (a *analysis) typeOf(v ir.Value) string { return a.known(a.declaredType(v)) }
+
+// declaredType returns the class of a value when it is certain, which may be
+// one of a library that is not part of the program; otherwise "".
+func (a *analysis) declaredType(v ir.Value) string {
 	p, ok := v.(ir.Place)
-	if !ok || len(p.Path) > 0 {
+	if !ok {
 		return ""
 	}
 	class := ""
@@ -383,7 +475,13 @@ func (a *analysis) typeOf(v ir.Value) string {
 	case ir.RootTemp:
 		class = a.tempTypes[p.ID]
 	}
-	return a.known(class)
+	for _, acc := range p.Path {
+		if acc.Kind != ir.AccProp || acc.Name == "" || class == "" {
+			return ""
+		}
+		class = a.eng.prog.propertyClass(class, acc.Name)
+	}
+	return class
 }
 
 // known returns the class if the program declares it or the model names
@@ -421,8 +519,9 @@ func (a *analysis) key(p ir.Place) string {
 	}
 }
 
-// fieldName returns the name of the field an accessor selects when the
-// source fixes it: a property name or a constant array key.
+// fieldName returns the name of the field an accessor selects, and whether
+// the source fixes it: a property name or a constant array key. An element
+// under a key that is not known has a name too; a property does not.
 func fieldName(acc ir.Accessor) (string, bool) {
 	switch acc.Kind {
 	case ir.AccProp:
@@ -437,6 +536,10 @@ func fieldName(acc ir.Accessor) (string, bool) {
 		if c, ok := acc.Key.(ir.Const); ok && (c.Kind == ir.ConstString || c.Kind == ir.ConstInt) {
 			return "[" + c.Text, true
 		}
+		if acc.Key == ir.SpreadKey {
+			return anyKey, false
+		}
+		return anyElement, false
 	}
 	return "", false
 }
@@ -471,7 +574,7 @@ func (a *analysis) cellOf(e *env, p ir.Place) cell {
 	c := e.m[a.key(p)]
 	if p.Root == ir.RootVar {
 		if wild, ok := e.m[wildKey]; ok {
-			c.whole = join(c.whole, wild.whole)
+			c = c.taint(wild.whole)
 		}
 	}
 	return c
@@ -503,18 +606,18 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		// Another request may have filled the store.
 		a.readsStore = true
-		name, _ := fieldPath(p.Path)
+		name := storedName(p.Path)
 		known := name != ""
 		what := "`" + shown(p) + "`"
 		before := a.eng.stored[p.Name].read(name, known)
 		if known {
 			before = join(before, a.eng.stored[p.Name].read(a.eng.prog.magic(name), true))
 		}
-		c.whole = join(c.whole, before.step(a.path, span, "read back from "+what+", where an earlier request kept it"))
+		c = c.taint(before.step(a.path, span, "read back from "+what+", where an earlier request kept it"))
 	}
 	if kinds := a.objectSource(p); kinds != 0 {
 		what := "`" + shown(p) + "`"
-		c.whole = join(c.whole, fact{{label: labelSource, from: origin{path: a.path, span: span}, kinds: kinds, why: &Step{
+		c = c.taint(fact{{label: labelSource, from: origin{path: a.path, span: span}, kinds: kinds, why: &Step{
 			Path: a.path, Span: span, Text: "user input enters through " + what, What: what,
 		}}})
 	}
@@ -525,9 +628,13 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		if p.Root == ir.RootVar && p.Name == "this" && a.hasThis() && strings.HasPrefix(name, "->") && a.hides(name) {
 			return c.flat()
 		}
-		f := join(a.own(p, name, c.whole), c.field(name))
+		f, all := c.field(name)
+		if !all {
+			f = join(a.narrow(p, name, c.whole), f)
+		}
 		if hidden := a.eng.prog.magic(name); hidden != "" {
-			f = join(f, c.field(hidden))
+			more, _ := c.field(hidden)
+			f = join(f, more)
 		}
 		return f
 	}
@@ -594,17 +701,46 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 		e.set(key, cell{whole: f})
 		return
 	}
+	if dst.Root == ir.RootVar && dst.Name == "this" && len(dst.Path) == 1 && a.eng.prog.scalar(normName(a.fn.Class), dst.Path[0]) {
+		f = nil // PHP converts the value to the type of the property
+	}
 	c := e.m[key]
 	name, exact := fieldPath(dst.Path)
 	switch {
 	case name != "":
+		for _, acc := range dst.Path[min(2, len(dst.Path)):] {
+			f = join(f, a.read(e, acc.Key, span)) // the keys of the parts not told apart
+		}
 		c = c.withField(name, f, !exact)
+		prefix := ""
+		for _, acc := range dst.Path[:min(2, len(dst.Path))] {
+			part, _ := fieldName(acc)
+			if part == anyElement {
+				if k := a.read(e, acc.Key, span); len(k) > 0 {
+					c = c.withField(prefix+anyKey, k, true)
+				}
+			}
+			prefix = part + nested
+		}
 	case len(f) == 0:
 		return
 	default:
-		c.whole = join(c.whole, f)
+		c = c.taint(f)
 	}
 	e.set(key, c)
+}
+
+// storedName returns the name of an element of a variable that outlives the
+// request, up to where the source fixes it.
+func storedName(path []ir.Accessor) string {
+	name, _ := fieldPath(path)
+	if name == anyElement || name == anyKey || strings.HasPrefix(name, anyElement+nested) {
+		return ""
+	}
+	if _, last := split(name); last == anyElement || last == anyKey {
+		name, _ = outer(name)
+	}
+	return name
 }
 
 // keep records the request data written to a variable that outlives the
@@ -619,7 +755,7 @@ func (a *analysis) keep(dst ir.Place, f fact) {
 	if len(f) == 0 {
 		return
 	}
-	name, _ := fieldPath(dst.Path)
+	name := storedName(dst.Path)
 	if a.kept == nil {
 		a.kept = map[string]*kept{}
 	}
@@ -644,8 +780,7 @@ func (a *analysis) weakWrite(e *env, v ir.Value, f fact) {
 		e.set(key, c.withField(name, f, true))
 		return
 	}
-	c.whole = join(c.whole, f)
-	e.set(key, c)
+	e.set(key, c.taint(f))
 }
 
 // setDst stores the result of an instruction, if it has one.
@@ -724,13 +859,13 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		case "key":
 			f = a.readKeys(e, in.Args[0], in.Span)
 		default:
-			f = a.read(e, in.Args[0], in.Span)
+			f = a.readElements(e, in.Args[0], in.Span)
 		}
 		a.setDst(e, in, f)
 
 	case ir.OpYield:
 		if a.report && len(in.Args) > 0 {
-			a.returns(a.read(e, in.Args[0], in.Span))
+			a.returns(e, in.Args[0], in.Span)
 		}
 		a.setDst(e, in, nil)
 
@@ -765,7 +900,7 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 			text = "spread into variables by `extract()`"
 		}
 		wild := e.m[wildKey]
-		wild.whole = join(wild.whole, f.step(a.path, in.Span, text))
+		wild = wild.taint(f.step(a.path, in.Span, text))
 		e.set(wildKey, wild)
 	}
 }
@@ -787,10 +922,26 @@ func (a *analysis) readKeys(e *env, v ir.Value, span ir.Span) fact {
 	if !ok {
 		return nil
 	}
-	if len(p.Path) > 0 || a.source(p) != nil {
+	if a.source(p) != nil {
 		return a.read(e, v, span)
 	}
-	return a.cellOf(e, p).whole
+	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
+		if len(p.Path) > 0 {
+			return a.read(e, v, span)
+		}
+		return a.cellOf(e, p).whole
+	}
+	return a.guarded(e, p, a.readRaw(e, property(p, anyKey), span))
+}
+
+// readElements returns the taint of the elements of an array, or of the
+// properties of an object, without that of the keys.
+func (a *analysis) readElements(e *env, v ir.Value, span ir.Span) fact {
+	p, ok := v.(ir.Place)
+	if !ok || a.source(p) != nil || p.Root == ir.RootVar && a.eng.stores[p.Name] {
+		return a.read(e, v, span)
+	}
+	return a.guarded(e, p, a.readRaw(e, property(p, anyElement), span))
 }
 
 // assign handles a copy. Between whole variables the fields are copied one
@@ -837,9 +988,12 @@ func (a *analysis) array(e *env, in *ir.Instr) {
 		case k == nil && numbered:
 			c = c.withField("["+strconv.Itoa(next), f, true)
 			next++
-		case k == nil || k == ir.SpreadKey:
+		case k == ir.SpreadKey:
 			numbered = false
-			c.whole = join(c.whole, f)
+			c = c.withField(anyElement, a.readElements(e, v, in.Span), true)
+			c = c.withField(anyKey, a.readKeys(e, v, in.Span), true)
+		case k == nil:
+			c = c.withField(anyElement, f, true)
 		case isConst && kc.Kind == ir.ConstString:
 			c = c.withField("["+kc.Text, f, true)
 		case isConst && kc.Kind == ir.ConstInt:
@@ -847,7 +1001,8 @@ func (a *analysis) array(e *env, in *ir.Instr) {
 			c = c.withField("["+kc.Text, f, true)
 		default:
 			numbered = false
-			c.whole = join(c.whole, join(f, a.read(e, k, in.Span)))
+			c = c.withField(anyElement, f, true)
+			c = c.withField(anyKey, a.read(e, k, in.Span), true)
 		}
 	}
 	if len(in.Dst.Path) == 0 && a.source(*in.Dst) == nil {
@@ -876,7 +1031,7 @@ func (a *analysis) construct(e *env, in *ir.Instr) {
 			case 0:
 				e.set(a.key(p), cell{})
 			case 1:
-				if name, ok := fieldName(p.Path[0]); ok {
+				if name, fixed := fieldName(p.Path[0]); fixed {
 					e.set(a.key(p), e.m[a.key(p)].withField(name, nil, false))
 				}
 			}
@@ -920,29 +1075,12 @@ func (a *analysis) terminator(e *env, t *ir.Terminator) {
 		return
 	}
 	if t.Kind == ir.TermReturn && a.fn.Kind == ir.FuncMain {
-		a.exit, _ = joinStates(a.exit, a.leaves(e.m))
+		a.exit, _ = joinStates(a.exit, a.handBack(e.m))
 	}
 	if t.Kind == ir.TermReturn && t.Value != nil {
-		a.returns(a.read(e, t.Value, t.Span))
+		a.returns(e, t.Value, t.Span)
 	}
-	if a.hasThis() {
-		a.leaveObject(e)
-	}
-}
-
-// returns records a returned or yielded value in the summary.
-func (a *analysis) returns(f fact) {
-	for _, it := range f {
-		prop, own := a.propertyOf(it.label)
-		switch {
-		case own:
-			a.sum.object.toReturn[prop] |= it.kinds
-		case it.label == labelSource:
-			a.sum.returnSource = join(a.sum.returnSource, fact{it})
-		case it.label-labelParam < len(a.sum.paramToReturn):
-			a.sum.paramToReturn[it.label-labelParam] |= it.kinds
-		}
-	}
+	a.leaveInputs(e, t.Kind == ir.TermReturn)
 }
 
 // loc turns a span of this function's file into a location.
@@ -1134,10 +1272,13 @@ func (a *analysis) hit(span ir.Span, f fact, kind Kinds, desc string) {
 // real taint, an entry in the summary when it stands for an input of the
 // function.
 func (a *analysis) reach(it item, r sinkReach) {
-	prop, own := a.propertyOf(it.label)
+	from, isInput := a.slotOf(it.label)
 	switch {
-	case own:
-		a.sum.object.sinks[prop] = addSink(a.sum.object.sinks[prop], r)
+	case isInput:
+		if a.draft.drains == nil {
+			a.draft.drains = map[slot][]sinkReach{}
+		}
+		a.draft.drains[from] = addSink(a.draft.drains[from], r)
 	case it.label == labelSource:
 		// Data that was escaped and never put outside quotes is not a
 		// finding. For an input of the function it is still recorded:
@@ -1155,9 +1296,6 @@ func (a *analysis) reach(it item, r sinkReach) {
 		// and $_POST are two.
 		root, _, _ := strings.Cut(from, "[")
 		a.found = append(a.found, finding{rule: rule, loc: r.loc, msg: msg, from: root, trace: unlooped(r.route.steps())})
-	case it.label-labelParam < len(a.sum.paramSinks):
-		i := it.label - labelParam
-		a.sum.paramSinks[i] = addSink(a.sum.paramSinks[i], r)
 	}
 }
 
@@ -1283,21 +1421,25 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		return
 	}
 
-	var result fact
-	var built cell // the object, for "new"
-	var reached Kinds
-	guessed := len(targets) > 0 && class == "" && c.Kind == ir.CallMethod
+	if len(targets) == 0 && a.arrays(e, in, k, desc) {
+		return
+	}
+	var out effect
+	guessed := a.u.guesses[in]
+	at := &site{in: in, args: args, recv: recv, on: recvValue, class: class, desc: desc, foreign: guessed && driverMethods[k.name]}
 	for _, t := range targets {
-		out, object := a.apply(e, in, t, args, recv, recvValue, class, desc, guessed && driverMethods[k.name], &reached)
-		result = join(result, out)
-		built, _ = joinCells(built, object)
+		a.apply(e, at, t, &out)
 	}
 
 	// The model applies when the program does not declare the callee, and
 	// also when the callee was only guessed from a method name.
 	if len(targets) == 0 || guessed {
-		modelled, matched := a.model(e, in, k, class, args, recv, recvValue, desc, reached)
-		result = join(result, modelled)
+		modelled, matched := a.model(e, in, k, class, args, recv, recvValue, desc, out.reached)
+		if len(targets) == 0 && c.Kind == ir.CallFunction && listFunctions[k.name] {
+			out.result = out.result.withField(anyElement, modelled, true)
+		} else {
+			out.result = out.result.taint(modelled)
+		}
 		if !matched && len(targets) == 0 {
 			if c.Kind == ir.CallNew && class != "" && a.eng.prog.hasClass(class) {
 				// A class of the program without a constructor.
@@ -1309,15 +1451,16 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		}
 	}
 	if c.Kind == ir.CallNew {
-		built.whole = join(built.whole, result)
-		a.setObject(e, in, built)
+		a.passBack(e, in, out.changed, true)
+		a.setObject(e, in, out.object.taint(out.result.flat()))
 		return
 	}
-	a.setDst(e, in, result)
+	a.passBack(e, in, out.changed, !guessed)
+	a.setObject(e, in, out.result)
 }
 
-// setObject stores the object a "new" makes, with its properties apart when
-// the destination is a variable.
+// setObject stores the value a call makes, with its fields apart when the
+// destination is a variable.
 func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
 	if in.Dst == nil {
 		return
@@ -1334,86 +1477,6 @@ func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
 		c = c.mapFacts(func(f fact) fact { return f.step(a.path, in.Span, text) })
 	}
 	e.set(a.key(*in.Dst), c)
-}
-
-// apply uses the summary of one function of the program for a call to it,
-// and returns the taint of the value of the call. For a constructor it
-// returns the object instead.
-func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, class, desc string, foreign bool, reached *Kinds) (out fact, object cell) {
-	if a.report {
-		a.calls++
-	}
-
-	s, c := t.sum, in.Call
-	returned := "returned by `" + desc + "`"
-	stored := "stored in the object by `" + desc + "`"
-
-	out = s.returnSource.step(a.path, in.Span, returned)
-
-	// What the call leaves in the object, by property.
-	left := map[string]fact{}
-	leave := func(prop string, f fact) {
-		if len(f) > 0 {
-			f = f.step(a.path, in.Span, stored)
-			left[prop] = join(left[prop], f)
-			if prop != wholeObject && a.eng.prog.opaque(class) {
-				left[anyProperty] = join(left[anyProperty], f)
-			}
-		}
-	}
-	for _, prop := range sortedKeys(s.object.source) {
-		leave(prop, s.object.source[prop])
-	}
-	if len(recv) > 0 {
-		for _, prop := range sortedKeys(s.object.toReturn) {
-			f := a.propertyFact(e, recvValue, recv, prop, in.Span)
-			out = join(out, keep(f, s.object.toReturn[prop]).step(a.path, in.Span, returned))
-		}
-		for _, prop := range sortedKeys(s.object.sinks) {
-			f := a.propertyFact(e, recvValue, recv, prop, in.Span)
-			if foreign {
-				f = a.writtenTo(e, recvValue, prop)
-			}
-			a.through(in.Span, f, s.object.sinks[prop], desc, reached)
-		}
-		for _, from := range sortedKeys(s.object.between) {
-			f := a.propertyFact(e, recvValue, recv, from, in.Span)
-			for _, to := range sortedKeys(s.object.between[from]) {
-				leave(to, keep(f, s.object.between[from][to]))
-			}
-		}
-	}
-	for j, f := range args {
-		if len(f) == 0 {
-			continue
-		}
-		for _, p := range bind(t.fn, c, j) {
-			out = join(out, keep(f, param(s.paramToReturn, p)).step(a.path, in.Span, returned))
-			if p < len(s.object.fromParam) {
-				for _, prop := range sortedKeys(s.object.fromParam[p]) {
-					leave(prop, keep(f, s.object.fromParam[p][prop]))
-				}
-			}
-			if p < len(s.paramSinks) {
-				a.through(in.Span, f, s.paramSinks[p], desc, reached)
-			}
-		}
-	}
-	if c.Kind == ir.CallNew { // the object the constructor filled
-		object.whole = left[wholeObject]
-		for _, prop := range sortedKeys(left) {
-			if prop != wholeObject {
-				object = object.withField(prop, left[prop], true)
-			}
-		}
-		return nil, object
-	}
-	if recvValue != nil {
-		for _, prop := range sortedKeys(left) {
-			a.writeProperty(e, recvValue, prop, left[prop])
-		}
-	}
-	return out, cell{}
 }
 
 // model uses the entries of the model for a call the program does not
@@ -1449,7 +1512,7 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 		}}})
 	}
 	for _, fl := range a.eng.flows[k] {
-		if !match(&fl.Matcher) {
+		if !match(&fl.Matcher) || !fl.When.holds(in.Args) {
 			continue
 		}
 		matched = true
@@ -1567,12 +1630,16 @@ func (a *analysis) variablesOf(e *env, v ir.Value, flat fact) state {
 	}
 	c := a.cellOf(e, p)
 	for _, ff := range folded(c.fields) {
-		if name, isKey := strings.CutPrefix(ff.name, "["); isKey {
+		if name, isKey := strings.CutPrefix(ff.name, "["); isKey && ff.name != anyElement && ff.name != anyKey {
 			st["$"+name] = cell{whole: ff.f}
 		}
 	}
-	if len(c.whole) > 0 {
-		st[wildKey] = cell{whole: c.whole}
+	whole := c.whole
+	if ff := c.entry(anyElement); ff != nil {
+		whole = join(whole, ff.f)
+	}
+	if len(whole) > 0 {
+		st[wildKey] = cell{whole: whole}
 	}
 	return st
 }

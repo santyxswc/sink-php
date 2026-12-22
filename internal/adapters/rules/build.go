@@ -445,6 +445,10 @@ func (b *builder) sanitizer(path string, n *yaml.Node) {
 		return
 	}
 	flow := taint.Flow{ID: id, Matcher: m, From: from, To: to, Removes: removes}
+	if flow.When, err = condition(path, &r.When); err != nil {
+		b.fail(err)
+		return
+	}
 	if r.Within.Kind != 0 {
 		// The function escapes for a quoted literal: what it removes is
 		// removed between quotes only.
@@ -474,13 +478,13 @@ func (b *builder) guard(path string, n *yaml.Node) {
 	if !ok {
 		return
 	}
-	m, err := matcher(path, n, &r.rawMatcher, "function")
+	m, err := matcher(path, n, &r.rawMatcher, "function or method")
 	if err != nil {
 		b.fail(err)
 		return
 	}
-	if m.Kind != taint.MatchFunction {
-		b.fail(nodeError(path, n, "a guard is a function"))
+	if m.Kind == taint.MatchConstruct || m.UnknownReceiver {
+		b.fail(nodeError(path, n, "a guard is a function or a static method"))
 		return
 	}
 	arg, err := argIndex(path, n, &r.Arg, "arg")
@@ -498,6 +502,10 @@ func (b *builder) guard(path string, n *yaml.Node) {
 		return
 	}
 	g := taint.Guard{ID: id, Matcher: m, Arg: arg, Removes: removes, Pattern: -1}
+	if g.When, err = condition(path, &r.When); err != nil {
+		b.fail(err)
+		return
+	}
 	if r.SafePattern.Kind != 0 {
 		if g.Pattern, err = argIndex(path, n, &r.SafePattern, "safe-pattern"); err != nil {
 			b.fail(err)
@@ -527,6 +535,34 @@ func (b *builder) guard(path string, n *yaml.Node) {
 		}
 	}
 	b.m.Guards = append(b.m.Guards, g)
+}
+
+// condition reads a "when": an argument and the constants it must be one of.
+func condition(path string, n *yaml.Node) (taint.Condition, error) {
+	var c taint.Condition
+	if n.Kind == 0 {
+		return c, nil
+	}
+	var r rawWhen
+	if err := decodeStrict(path, n, &r); err != nil {
+		return c, err
+	}
+	arg, err := argIndex(path, n, &r.Arg, "arg")
+	if err != nil {
+		return c, err
+	}
+	if r.Is.Kind != yaml.SequenceNode || len(r.Is.Content) == 0 {
+		return c, nodeError(path, n, "is lists the constants the argument may be")
+	}
+	c.Arg = arg
+	for _, item := range r.Is.Content {
+		v, err := name(path, item, "is")
+		if err != nil {
+			return taint.Condition{}, err
+		}
+		c.Values = append(c.Values, strings.ToLower(v))
+	}
+	return c, nil
 }
 
 // argIndex reads an argument position written as a plain non-negative

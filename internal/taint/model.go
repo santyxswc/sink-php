@@ -13,9 +13,11 @@ package taint
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/santyxswc/sink-php/internal/domain"
+	"github.com/santyxswc/sink-php/internal/ir"
 )
 
 // MaxKinds is the largest number of taint kinds a model may declare.
@@ -68,6 +70,26 @@ const (
 	PosReceiver                         // the object a method is called on
 	PosReturn                           // the value the call returns
 )
+
+// Condition restricts an entry to the calls that pass one of some constants
+// in an argument: filter_var($x, FILTER_VALIDATE_INT) checks for a number, and
+// with another filter it checks something else. The zero value holds always.
+type Condition struct {
+	Arg    int
+	Values []string // names of constants or texts, in lower case
+}
+
+// holds reports whether the arguments of a call meet the condition.
+func (c *Condition) holds(args []ir.Value) bool {
+	if len(c.Values) == 0 {
+		return true
+	}
+	if c.Arg >= len(args) {
+		return false
+	}
+	v, ok := args[c.Arg].(ir.Const)
+	return ok && slices.Contains(c.Values, normName(v.Text))
+}
 
 // Position is a part of a call: an argument, all of them, the receiver or
 // the return value.
@@ -134,6 +156,8 @@ type Flow struct {
 	// mysqli_real_escape_string does for SQL: the result is harmless
 	// between quotes and as dangerous as before outside them.
 	Quoted Kinds
+
+	When Condition
 }
 
 // Guard says that a function checks one of its arguments: where the call
@@ -142,7 +166,7 @@ type Flow struct {
 // is not request data.
 type Guard struct {
 	ID      string
-	Matcher Matcher // a function
+	Matcher Matcher // a function or a static method
 	Arg     int     // the argument that is checked
 	Removes Kinds
 
@@ -155,6 +179,8 @@ type Guard struct {
 	// the whole value and lets through nothing but letters, digits, "_",
 	// "-" and ".".
 	Pattern int
+
+	When Condition
 }
 
 // Template says that a call renders a template file with data: the keys of
@@ -339,8 +365,8 @@ func (m *Model) Validate() error {
 		if err := matcher(g.ID, g.Matcher, true); err != nil {
 			return err
 		}
-		if g.Matcher.Kind != MatchFunction || g.Arg < 0 || g.Pattern < -1 || g.Pattern == g.Arg {
-			return fmt.Errorf("%s: a guard is a function that checks one of its arguments", g.ID)
+		if g.Matcher.Kind == MatchConstruct || g.Arg < 0 || g.Pattern < -1 || g.Pattern == g.Arg {
+			return fmt.Errorf("%s: a guard is a function or a static method that checks one of its arguments", g.ID)
 		}
 		if g.Removes == 0 || !all.Has(g.Removes) {
 			return fmt.Errorf("%s: a guard removes at least one declared kind", g.ID)

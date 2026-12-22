@@ -255,9 +255,18 @@ func TestSemanticErrors(t *testing.T) {
 			"a.yaml": header + "sinks:\n  - id: x\n    function: f\n    arg: 0\n    kind: sql\n",
 			"b.yaml": "version: 1\nsanitizers:\n  - id: x\n    function: g\n    removes: all\n",
 		}, `pack/b.yaml:3:9: id "x" is already used at pack/a.yaml:19`},
-		{"guard on a method", map[string]string{
-			"a.yaml": header + "guards:\n  - id: g\n    method: { class: A, name: ok }\n    arg: 0\n    removes: all\n",
-		}, `pack/a.yaml:19:5: `},
+		{"guard on a construct", map[string]string{
+			"a.yaml": header + "guards:\n  - id: g\n    construct: echo\n    arg: 0\n    removes: all\n",
+		}, `pack/a.yaml:19:5: a guard is a function or a static method`},
+		{"guard on any receiver", map[string]string{
+			"a.yaml": header + "guards:\n  - id: g\n    method: { class: A, name: ok }\n    unknown-receiver: match\n    arg: 0\n    removes: all\n",
+		}, `pack/a.yaml:19:5: a guard is a function or a static method`},
+		{"when without constants", map[string]string{
+			"a.yaml": header + "sanitizers:\n  - id: s\n    function: f\n    removes: all\n    when: { arg: 1 }\n",
+		}, `pack/a.yaml:22:11: is lists the constants`},
+		{"when without arg", map[string]string{
+			"a.yaml": header + "sanitizers:\n  - id: s\n    function: f\n    removes: all\n    when: { is: [A] }\n",
+		}, `pack/a.yaml:22:11: missing required key "arg"`},
 		{"within something else than quotes", map[string]string{
 			"a.yaml": header + "sanitizers:\n  - id: s\n    function: esc\n    removes: [sql]\n    within: brackets\n",
 		}, `pack/a.yaml:22:13: within is quotes, found "brackets"`},

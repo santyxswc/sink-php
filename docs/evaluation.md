@@ -528,11 +528,12 @@ The causes found, and what was done:
 | A function that cleans its input has a branch that does not, chosen by a constant argument or a default | Fixed in v0.6.0 for literals |
 | `->fetch()` on the result of a query was taken for a method of the program with that name. 17 of the 60 in the second sample | Fixed in v0.6.0 for the methods of the database classes |
 | `print_r($x, true)` as output, `echo` of a function that returns a status | Fixed in v0.6.0 |
-| Arrays and objects lose their fields when they are returned or passed as an argument. 10 in the second sample | Open |
-| The taint of the values of an array reaches its keys after a write with a computed key. 6 in the second sample | Open |
-| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Open |
-| Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Open |
+| Arrays and objects lose their fields when they are returned or passed as an argument. 10 in the second sample | Fixed after v0.6.0 |
+| The taint of the values of an array reaches its keys after a write with a computed key. 6 in the second sample | Fixed after v0.6.0 |
+| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Fixed after v0.6.0 for assignments and loops; `settype()` with a computed type is open |
+| Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Fixed after v0.6.0 for `filter_var()`, UUID classes and functions that never return; a function of the program that throws for a bad value is open |
 | `preg_replace()` that leaves only safe characters; `array_map()` with the name of a function | Open |
+| A method of a library class was taken for one of the program with the same name, although the type was declared | Fixed after v0.6.0 |
 
 DVWA keeps every finding through these changes, and the eight
 [published vulnerabilities](../testdata/cves/README.md) are still reported.

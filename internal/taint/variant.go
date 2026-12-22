@@ -45,6 +45,9 @@ func switchesOf(fn *ir.Function) (switches []int, passed map[string]bool) {
 		for i := range blk.Instrs {
 			in := &blk.Instrs[i]
 			if in.Op == ir.OpCall {
+				if p, ok := in.Call.Callee.(ir.Place); ok && in.Call.Kind == ir.CallDynamic && p.Root == ir.RootVar && len(p.Path) == 0 {
+					used[p.Name] = true // the function to call
+				}
 				for _, v := range in.Args {
 					if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar && len(p.Path) == 0 {
 						passed[p.Name] = true
@@ -67,12 +70,67 @@ func switchesOf(fn *ir.Function) (switches []int, passed map[string]bool) {
 			}
 		}
 	}
+	// A copy of a parameter that is made once, at the start, stands for it.
+	for local, param := range copiesOf(fn) {
+		used[param] = used[param] || used[local]
+		passed[param] = passed[param] || passed[local]
+	}
 	for i, p := range fn.Params {
 		if (used[p.Name] || passed[p.Name] && p.Default != nil) && !changed[p.Name] && !p.ByRef && !p.Variadic {
 			switches = append(switches, i)
 		}
 	}
 	return switches, passed
+}
+
+// copiesOf returns the variables that hold the value of a parameter, by name:
+// the ones that the first block assigns it to and that nothing else writes.
+func copiesOf(fn *ir.Function) map[string]string {
+	if len(fn.Params) == 0 || len(fn.Blocks) == 0 {
+		return nil
+	}
+	params := map[string]bool{}
+	for _, p := range fn.Params {
+		params[p.Name] = !p.ByRef && !p.Variadic
+	}
+	var copies map[string]string
+	writes := map[string]int{}
+	note := func(v ir.Value) {
+		if p, ok := v.(ir.Place); ok && p.Root == ir.RootVar {
+			writes[p.Name]++
+		}
+	}
+	for b, blk := range fn.Blocks {
+		for i := range blk.Instrs {
+			in := &blk.Instrs[i]
+			if in.Dst != nil {
+				note(*in.Dst)
+			}
+			switch in.Op {
+			case ir.OpAssign:
+				from, ok := in.Args[0].(ir.Place)
+				if b == 0 && ok && from.Root == ir.RootVar && len(from.Path) == 0 && params[from.Name] &&
+					in.Dst != nil && in.Dst.Root == ir.RootVar && len(in.Dst.Path) == 0 {
+					if copies == nil {
+						copies = map[string]string{}
+					}
+					copies[in.Dst.Name] = from.Name
+				}
+			case ir.OpAssignRef, ir.OpClosure, ir.OpOpaque:
+				for _, v := range in.Args {
+					note(v)
+				}
+			case ir.OpVarWrite:
+				return nil
+			}
+		}
+	}
+	for local, param := range copies {
+		if writes[local] != 1 || writes[param] != 0 {
+			delete(copies, local)
+		}
+	}
+	return copies
 }
 
 // testsOf returns the comparisons and negations of a function by the
@@ -209,6 +267,7 @@ func settled(fn *ir.Function, consts map[string]ir.Const) *ir.Function {
 	out := *fn
 	out.Blocks = make([]*ir.Block, len(fn.Blocks))
 	for i, blk := range fn.Blocks {
+		blk = withNames(blk, consts)
 		out.Blocks[i] = blk
 		if blk.Term.Kind != ir.TermBranch || len(blk.Term.Succs) != 2 {
 			continue
@@ -224,6 +283,35 @@ func settled(fn *ir.Function, consts map[string]ir.Const) *ir.Function {
 		}
 	}
 	return &out
+}
+
+// withNames returns a block with the calls through a variable that holds the
+// name of a function, as $fn = 'intval', made calls to that function.
+func withNames(blk *ir.Block, consts map[string]ir.Const) *ir.Block {
+	out := blk
+	for i := range blk.Instrs {
+		in := &blk.Instrs[i]
+		if in.Op != ir.OpCall || in.Call.Kind != ir.CallDynamic {
+			continue
+		}
+		p, ok := in.Call.Callee.(ir.Place)
+		if !ok || p.Root != ir.RootVar || len(p.Path) > 0 {
+			continue
+		}
+		c, ok := consts[p.Name]
+		if !ok || c.Kind != ir.ConstString || c.Text == "" || strings.Contains(c.Text, "::") {
+			continue
+		}
+		if out == blk {
+			clone := *blk
+			clone.Instrs = slices.Clone(blk.Instrs)
+			out = &clone
+		}
+		call := *in.Call
+		call.Kind, call.Name, call.Callee = ir.CallFunction, strings.TrimPrefix(c.Text, `\`), nil
+		out.Instrs[i].Call = &call
+	}
+	return out
 }
 
 // constantOf returns the constant a value is in this function: a literal, or
@@ -305,10 +393,15 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 	if len(t.variants) >= maxVariants {
 		return t
 	}
-	fn := settled(t.fn, r.consts)
+	for local, param := range copiesOf(t.source) {
+		if c, ok := r.consts[param]; ok {
+			r.consts[local] = c
+		}
+	}
+	fn := settled(t.source, r.consts)
 	v := t
-	if r.handed || !slices.Equal(fn.Blocks, t.fn.Blocks) {
-		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: fn, sum: &summary{}, base: t, consts: r.consts}
+	if r.handed || !slices.Equal(fn.Blocks, t.source.Blocks) {
+		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: withLoops(fn), source: fn, sum: &summary{}, base: t, consts: r.consts}
 		eng.prog.units = append(eng.prog.units, v)
 	}
 	if t.variants == nil {

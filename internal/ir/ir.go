@@ -286,8 +286,10 @@ type Function struct {
 	NumMerge int
 	Span     Span
 
-	Generator bool // contains yield
-	Opaque    int  // number of OpOpaque instructions
+	Returns   string // declared type of the result, as written; empty when absent
+	Result    string // resolved class name when that type is one class
+	Generator bool   // contains yield
+	Opaque    int    // number of OpOpaque instructions
 }
 
 // ClassKind tells what a class-like declaration is.
@@ -317,6 +319,8 @@ type Class struct {
 type Prop struct {
 	Name   string
 	Static bool
+	Type   string // as written; empty when absent
+	Class  string // resolved class name when the type is one class
 }
 
 // File is the result of lowering one source file.

@@ -435,7 +435,7 @@ Termination needs a join that is monotone over a lattice of finite height. As a 
 | `labelSource` | Real taint: data read from a source of the model. |
 | `labelThis` | `$this` on entry to the function being analyzed. |
 | `labelParam + i` | Parameter `i` on entry. |
-| below zero | One property of `$this` on entry. |
+| below zero | One field of `$this` or of a parameter on entry. |
 
 The last three are symbolic. They stand for "whatever the caller passes" and exist to build the summary of the function ([Calls and summaries](#calls-and-summaries)). Only `labelSource` items become findings.
 
@@ -445,26 +445,30 @@ A fact tells at most 8 origins apart per label. Taint from a further origin is a
 
 Joining two facts unites the kinds of items with the same label and origin and keeps the provenance of the item that was there first.
 
-**Cells and fields.** A `cell` is the taint of one variable: a `whole` fact for the value as a whole, and a list of fields written one by one. The analysis is field sensitive one level deep, and two for the properties of an object that a field holds.
+**Cells and fields.** A `cell` is the taint of one variable: a `whole` fact for the value as a whole, and a list of fields written one by one. The analysis tells apart two levels of fields.
 
 | Accessor | Treated as |
 | --- | --- |
 | `$o->name` | field `->name` |
 | `Class::$name` | field `::name` |
 | `$a['key']`, `$a[3]` with a constant key | field `[key`, `[3` |
-| `$a[$k]`, `$a[]`, `$o->$p` | no field: the whole value |
-| `$this->db->name`, `$_SESSION['user']->name` | the property `->name` nested in the field `->db` or `[user` |
-| `$a['x']['y']` and any deeper path | the last field above that the path goes through: what is deeper adds to it |
+| `$a[$k]`, `$a[]` | the element under a key that is not known |
+| the keys of `$a`, as `foreach` and `array_keys()` read them | the field of the keys not known |
+| `$o->$p` | no field: the whole value |
+| `$this->db->name`, `$rows[0]['id']`, `$_SESSION['user']->name` | the second step nested in the field of the first |
+| any deeper path | the last field above that the path goes through: what is deeper adds to it |
 
-Reading a field returns the whole fact joined with the fact of that field, so taint written to the array as a whole is seen through every key. Reading with a computed key returns everything reachable from the variable. Writing to a field replaces it, unless the path is deeper than one level, in which case it adds. Writing to the whole variable replaces the cell. Writing through a computed key or an append adds to the whole fact.
+Reading a field returns the whole fact joined with the fact of that field, so taint that belongs to the array as a whole is seen through every key. Reading with a computed key returns the taint of every element, and reading an element with a fixed key includes what was written under computed ones. Neither includes the keys: after `$d['a'] = $_GET['a']`, `foreach ($d as $k => $v)` gives a tainted `$v` and a clean `$k`; after `$d[$_GET['k']] = 1` it is the other way round. The keys written in the code are constants, so only computed ones are kept.
+
+Writing to a field replaces it, unless its name is not known or the path is deeper than two levels, in which case it adds. A field written after the value it is in is marked as its own: after `$row = $_POST; $row['id'] = 1;` the element `id` is clean although the whole is not. Where two paths join, the mark stays only if the field stands apart on both. Writing to the whole variable replaces the cell.
 
 Assigning an object to a field, or a field that holds an object to a variable, keeps its properties apart; the stores that outlive a request keep them too. Reading a field that holds an object, as one value, returns the taint of all its properties.
 
-A cell tracks at most 16 fields. Past that bound the nested properties first fold into the field they are in; if that is not enough, a new field is joined into the whole fact, and a join folds all fields into it. A field that the whole fact already covers is not kept, which also keeps this fold from undoing itself on the next join.
+A cell tracks at most 24 fields. Past that bound they fold, in this order, until they fit: nested elements into the nested element whose key is not known, nested fields into the field they are in, elements into the element whose key is not known, and everything into the whole fact.
 
 **State.** A `state` maps a variable to its cell. Only tainted variables have an entry. Keys are `$name` for variables, `t<N>` and `m<N>` for temporaries and merge locals, `c:class::name` for static properties, and `*` for the wildcard entry ([Transfer functions](#transfer-functions)). Keys that start with `g:` are not taint: they are validation guards, and a state joins them by a different rule ([Validation guards](#validation-guards)).
 
-**Finite height.** Within one function the keys of a state come from the program text, a cell has at most 16 fields, a fact has at most 8 origins per label, and a kind set has at most 64 bits. Joining only adds to taint, and it only removes from guards, so each part moves one way. The lattice is therefore finite and the solver reaches a fixpoint.
+**Finite height.** Within one function the keys of a state come from the program text, a cell has at most 24 fields, a fact has at most 8 origins per label, and a kind set has at most 64 bits. Joining only adds to taint, and it only removes from guards, so each part moves one way. The lattice is therefore finite and the solver reaches a fixpoint.
 
 ### Transfer functions
 
@@ -651,11 +655,12 @@ ga.php:6:1: Untrusted data from `$_GET["id"]` reaches `echo` [php/reflected-xss]
 
 The `echo` on line 4 is clean. The one on line 6 is reported, because the paths that skipped the `if` also reach it.
 
-**Which conditions are understood.** When a function is created, `findGuards` looks at every block that ends in a branch on a temporary and at the instruction that computed it. Three shapes count.
+**Which conditions are understood.** When a function is created, `findGuards` looks at every block that ends in a branch on a temporary and at the instruction that computed it. Four shapes count.
 
 | Condition | What it says |
 | --- | --- |
-| A call to a guard function of the model, `is_numeric($x)` | On the true edge, argument `arg` is harmless for the kinds in `removes`. |
+| A call to a guard of the model, `is_numeric($x)`, `Uuid::isValid($x)` | On the true edge, argument `arg` is harmless for the kinds in `removes`. |
+| Such a call compared with `true`, `false` or `1`, as in `filter_var($x, FILTER_VALIDATE_IP) === false` | The same, on the edge where the call said yes. |
 | `$x == c`, `$x === c`, and the other order | On the edge where they are equal, `$x` is the constant. It is clean for every kind. |
 | `$x != c`, `$x !== c`, `$x <> c` | The same, on the false edge. |
 
@@ -956,6 +961,8 @@ The trace of a finding that crosses a call has no step for the placement.
 * Only single and double quotes count. A backtick-quoted name that holds an escaped value is reported.
 * Across calls and containers the state is followed. An outside-quotes use is reported, and the same use between quotes is not, in each of these: a value escaped in the caller and placed in the callee, a value escaped in the callee and placed in the caller (`$e = esc($c, $x); "... id = $e"`), an array element (`$a = ['k' => $id]; "... id = " . $a['k']`), an object property (`$o->p = $id; "... id = " . $o->p`), a property set by a constructor and read by a method, `implode(',', $ids)` with an escaped element, and a heredoc.
 
+**Functions that never return.** `if (!ctype_digit($id)) { fail('bad id'); }` protects what follows only if `fail()` ends the request. Before the analysis, `findDeadEnds` (`internal/taint/schedule.go`) works out which functions throw, exit or call another one that does on every path; control does not go past a call to one of them, except to the `catch` blocks around it. Functions that the program does not declare are taken to return, unless the model names them, like `abort()`. A method guessed from its name is taken to return as well.
+
 ### Calls and summaries
 
 **Labels.** At the entry of a function or method every parameter gets a `labelParam + i` item with all kinds, and `$this` gets a `labelThis` item. A closure or an arrow function starts from what it captures, and its parameters get labels like those of a function. Top-level code starts from what it captures.
@@ -964,16 +971,17 @@ The trace of a finding that crosses a call has no step for the placement.
 
 **Summary.** After the fixpoint of its own dataflow, the analysis walks every reachable block once more, with `report` set. Sinks are checked and the summary is built in that pass. A summary records:
 
-| Field | Meaning |
+| List | Meaning |
 | --- | --- |
-| `paramToReturn[i]` | The kinds of parameter `i` that reach the return value. |
-| `returnSource` | Real taint the function returns on its own. |
-| `paramSinks[i]` | The sinks that parameter `i` reaches, with the trace from the entry of the function to the sink. A sink inside a callee is included. |
-| `object` | What the method does with `$this`, property by property: `toReturn[p]`, the kinds of property `p` that reach the return value; `fromParam[i][p]`, the kinds of parameter `i` that end up in `p`; `between[p][q]`, the kinds of `p` that end up in `q`; `source[p]`, real taint the method stores in `p`; and `sinks[p]`, the sinks that `p` reaches. |
+| `moves` | Taint of one field of an input that comes out in one field of an output, with the kinds that survive. |
+| `gifts` | Real taint that the function puts in a field of an output on its own. |
+| `drains` | The sinks that a field of an input reaches, with the trace from the entry of the function to the sink. A sink inside a callee is included. |
+
+The inputs are `$this` and the parameters. The outputs are the return value, `$this` and the parameters passed by reference. A place in one of them is a `slot`: the value and the name of the field, empty for the value as a whole. The code is `internal/taint/flow.go`.
 
 `return` and `yield` count as returning. `$this` is read at every `return` and `throw`.
 
-**Properties.** The code is `internal/taint/object.go`. On entry `$this` carries `labelThis`. Reading `$this->name` turns it into a label of that property, so the summary says which property a sink or a result depends on. The empty name stands for the object as a whole: a property chosen at run time (`$this->$k`), a loop over the object, or the object passed on. A caller reads and writes the same properties of the receiver, so what `assign_vars()` stores in `$this->vars` does not come out of `$this->files`:
+**Fields across calls.** On entry `$this` carries `labelThis` and a parameter its own label. Reading `$this->name` or `$row['id']` turns it into a label of that field, so the summary says which field a sink or a result depends on. The empty name stands for the value as a whole: a property chosen at run time (`$this->$k`), or the value passed on. A parameter that the function assigns again as a whole is no longer the value of the caller, and is not narrowed. A caller reads and writes the same fields of the receiver and of the arguments: `save($row)` that uses `$row['id']` in a query says nothing about `$row['name']`, and what `assign_vars()` stores in `$this->vars` does not come out of `$this->files`:
 
 ```php
 <?php
@@ -988,17 +996,17 @@ $t->load('index');
 $t->show('name');
 ```
 
-Only the `echo` is reported. Three things keep an object whole:
+Only the `echo` is reported. Two things keep an object whole:
 
 * A class with `__get()` or `offsetGet()`, its own or inherited, for the reads that run them. PHP calls `__get()` only for a property that is not declared, so declared ones are still told apart. Any other property, and any element, may return what every property holds.
 * An object more than one level inside another: `$this->db->a` and `$this->db->b` are told apart, `$this->app->db->a` and `$this->app->db->b` are both `$this->app->db`.
-* An object that a function returns or receives as a parameter. Its properties are told apart again inside its own methods, but the caller hands over their joined taint.
 
 **Applying a summary.** At a call, for each target function:
 
-* The result holds `returnSource`, the kinds of each property of the receiver allowed by `toReturn`, and, for each argument bound to a parameter, the kinds allowed by `paramToReturn`. Each part gets a `returned by` step.
-* Each argument is checked against the sinks of the parameter it is bound to, and each property of the receiver against `sinks`. A tainted value that reaches one is a finding when its taint is real, or a sink in the summary of the caller when it carries a label.
-* What the callee stores in `$this` (`source`, `fromParam` and `between`) is written to the same properties of the receiver with a weak write, with the step `stored in the object by`.
+* Each move takes the taint of its field from the receiver or from the argument bound to the parameter, keeps the kinds that survive, and puts it in the field of the output. Gifts are added. A function that returns a parameter as it was gives back its fields too.
+* The field at the start of each drain is checked against its sinks. A tainted value that reaches one is a finding when its taint is real, or a sink in the summary of the caller when it carries a label.
+* What the callee leaves in `$this` is written to the same properties of the receiver with a weak write, with the step `stored in the object by`.
+* What it leaves in a parameter passed by reference replaces the variable of the caller, with the step `changed by`: after `clean($id)`, where `clean(&$v)` is `$v = (int) $v`, `$id` is clean. When the callee was guessed, it adds to the variable. A function that never writes to such a parameter leaves the variable alone.
 * For `new C(...)`, the value of the call is what the constructor stored. A class of the program without a constructor gives clean data.
 
 **Constant arguments.** The code is `internal/taint/variant.go`. A parameter often picks a branch:
@@ -1013,7 +1021,7 @@ echo esc($_GET['a']);
 echo esc($_GET['b'], true);
 ```
 
-One summary for both calls would say that `$v` comes back as it was. When a call gives such a parameter a literal, or leaves out one with a literal default, it uses a summary of the function with the branches those constants decide turned into jumps. Only the second `echo` is reported. A condition is decided when it is the parameter itself, its negation, or a comparison (`==`, `===`, `!=`, `!==`, a `case`) with a literal whose result is certain; `0 == ''` depends on the version of PHP and is not. A parameter that the function assigns, captures or takes a reference to is not considered. A function that passes the parameter on hands the constant to its callee.
+One summary for both calls would say that `$v` comes back as it was. When a call gives such a parameter a literal, or leaves out one with a literal default, it uses a summary of the function with the branches those constants decide turned into jumps. Only the second `echo` is reported. The same goes for a parameter that names the function to call: `each_one($ids, 'intval')` runs `intval`. A condition is decided when it is the parameter itself, its negation, or a comparison (`==`, `===`, `!=`, `!==`, a `case`) with a literal whose result is certain; `0 == ''` depends on the version of PHP and is not. A variable that the function copies the parameter to at its start, and does not change, counts as the parameter. A parameter that the function assigns, captures or takes a reference to is not considered. A function that passes the parameter on hands the constant to its callee.
 
 A function has at most 16 such summaries; later calls use the general one. They only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
 
@@ -1026,7 +1034,24 @@ A function has at most 16 such summaries; later calls use the general one. They 
 | `f()` | Functions of the program with that name. In a namespace the namespaced candidate comes first, then the global one. If several files declare the name, those of the calling file win. |
 | `C::m()`, `new C`, receiver of known class | The method of the class or, failing that, the nearest inherited one. |
 | `$f()`, where `$f` is a variable that is only ever assigned one closure of the function, or the temporary that creates it | That closure. |
+| receiver whose class is an interface, an abstract class without the method, or a class that the program does not declare | The methods with that name of the classes of the program that inherit from it, if there are at most 3. The callee is guessed. |
 | `$x->m()`, class unknown | Every method of the program called `m`, if there are at most 3 and the name does not start with `__`. The callee is guessed, so the model is applied as well. |
+
+The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
+
+**Declared scalars.** A parameter, a property or a result declared `int`, `float`, `bool` or a union of those is clean: PHP converts the value or throws.
+
+**Loops that rewrite an array.** The code is `internal/taint/loop.go`. After this loop, `$ids` holds numbers:
+
+```php
+foreach ($ids as $k => $id) {
+    $ids[$k] = (int) $id;
+}
+```
+
+A write under a computed key only adds to an array, so the loop is recognized by its shape: every path through the body writes or unsets the current element, nothing else changes the array or the key, and there is no `break`. The elements written are then gathered in a new array that replaces the old one where the loop ends. `foreach ($ids as &$id)` is handled the same way.
+
+**Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`).
 
 A guess is weak for the methods that the database classes of PHP have too, such as `fetch()`: `$rows->fetch()` is more likely a read of a result than the one method `fetch()` of the program. For those names (`driverMethods` in `internal/taint/object.go`) the taint of the object as a whole, which is where the rows of a query are, does not reach the sinks of the guessed method. A property that was stored by name still does.
 
@@ -1203,7 +1228,7 @@ callee.php:4:3: Untrusted data from `$_POST["m"]` reaches `echo` [php/reflected-
 * **Quoting context is read only where a string is built.** `.`, `.=` and interpolation place an escaped value; `sprintf`, `vsprintf`, `str_replace` and `strtr` do not. The other limits are in [Quoting context](#quoting-context).
 * **`+` on arrays is clean.** Binary operators give clean data, although `+` joins arrays.
 * **No aliasing.** `$b =& $a` is a copy at that point. A later write through one name is not seen through the other. Assigning an object copies its cell.
-* **Arrays one level deep.** `$a['x']['y']` and `$a['x']['z']` are one field. The properties of an object in a field are told apart ([Abstract values](#abstract-values)), and no deeper than that.
+* **Two levels of fields.** `$a['x']['y']['z']` and `$a['x']['y']['w']` are one field ([Abstract values](#abstract-values)).
 * **Callbacks.** A closure passed to `array_map` or `usort`, or stored in an array or a property, is not called by the analysis: only a variable that holds one closure is followed. Data a closure captures that depends on the parameters of the creating function is dropped.
 **The session.** `$_SESSION` outlives the request: one script keeps a value in it and another script, run by a later request, reads it. The analysis has a store for it, with one entry for each element and one for the variable as a whole. Request data written to `$_SESSION['k']`, in any function of any file, goes to the entry `k`. A read of `$_SESSION['k']` sees what the code before it wrote in the same function, joined with the entry `k` of the store; a read with a key that is not written in the code sees every entry. The trace goes from the source in the script that kept the value to the sink in the script that read it.
 
@@ -1327,7 +1352,7 @@ $stmt->execute();
 
 There is no SQL injection here, and none is reported. But the title goes to the entry `posts.title` as it was sent, and a page that prints it without escaping is reported. A prepared `SELECT` needs nothing special: its text is read at `prepare()`, and the rows are taken from the statement. Values added in a loop over an array with computed keys are not told apart by placeholder.
 
-* **Output through parameters.** A callee does not write back to its arguments. Only the receiver is updated. Taint that a function stores in an object it receives as a parameter, or in a by-reference parameter, is lost to the caller. The exception is a function of the model with a flow to `arg[N]`.
+* **Objects changed by a callee.** What a function stores in an object that it receives as an ordinary parameter is lost to the caller. The receiver of a method and the parameters passed by reference are updated.
 * **Functions do not write globals.** `global $x; $x = ...` in a function does not reach the store. Static properties are tracked inside one function and through includes, not between functions.
 * **Exceptions carry no taint, with one exception.** The variable of a `catch` is clean. The message of the exception of a failed query is not: a database quotes in its error the part of the query it did not understand, so `$e->getMessage()` holds whatever the request put in the text of the queries of the `try` block. It counts as it was sent: escaping for a quoted literal does not make it safe to print. Only `getMessage()` on the variable of the `catch`, in the function that catches, is given this taint; the exception object, passed on or thrown again, is clean.
 
@@ -1360,13 +1385,14 @@ There is no SQL injection here, and none is reported. But the title goes to the 
 * **Dynamic includes with no constant part are not followed**, and neither is a path that ends in constant text that matches no file.
 * **Views are found by constant names only.** `view('pages.' . $page)` hands nothing to any template ([Laravel and Blade](#laravel-and-blade)).
 * **Other dynamic calls are unknown code.** `$obj->$m()`, and `$f($x)` where `$f` may hold several values, give the join of the arguments and do not use summaries or sinks.
-* **Summaries do not depend on the caller.** A function has one summary for all of its callers, parametric in its inputs. Values are not tracked, so a call that passes a constant is the same as any other for what the function does. The receiver is one value: if one field of an object is tainted, a method that returns something from `$this` returns taint. A method guessed from its name may be the wrong one.
+* **Summaries do not depend on the caller.** A function has one summary for all of its callers, parametric in its inputs, and one more for each set of [constant arguments](#calls-and-summaries). A method guessed from its name may be the wrong one.
 * **Bounds.** Each one makes the analysis lose precision and not stop.
 
 | Bound | Value | Past it |
 | --- | --- | --- |
 | Origins per fact and label | 8 | Taint of further origins joins the first item. It is reported under that origin. |
-| Fields per cell | 16 | Fields fold into the whole value. |
+| Fields per cell | 24 | Fields fold into each other, and at last into the whole value. |
+| Moves between fields in a summary | 256 | From then on the summary of that function speaks of whole values. |
 | Visits per block in the solver | 1000 | The function is counted in `Stats.NotSolved`. The states so far are used. |
 | Runs per function | 48 | The last results are kept, and the function is counted in `Stats.NotSettled`. |
 | Sinks per input in a summary | 16 | The first 16 by file, line and column are kept. Callers do not see the others. |

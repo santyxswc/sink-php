@@ -17,104 +17,6 @@ import (
 // whole: a property whose name is not known, or all of them.
 const wholeObject = ""
 
-// objectFlow is what a method does with the object it runs on. Properties
-// are named as the fields of a cell are, "->name".
-type objectFlow struct {
-	toReturn  map[string]Kinds            // kinds of a property that survive to the return value
-	fromParam []map[string]Kinds          // kinds of parameter i that end up in a property
-	between   map[string]map[string]Kinds // kinds of a property that end up in another one
-	source    map[string]fact             // taint the method stores in a property on its own
-	sinks     map[string][]sinkReach      // sinks that a property reaches
-}
-
-// newObjectFlow returns the flow of a function with some parameters.
-func newObjectFlow(params int) objectFlow {
-	return objectFlow{
-		toReturn:  map[string]Kinds{},
-		fromParam: make([]map[string]Kinds, params),
-		between:   map[string]map[string]Kinds{},
-		source:    map[string]fact{},
-		sinks:     map[string][]sinkReach{},
-	}
-}
-
-// equal reports whether two flows tell callers the same thing.
-func (o *objectFlow) equal(p *objectFlow) bool {
-	if !sameKinds(o.toReturn, p.toReturn) || len(o.between) != len(p.between) || len(o.source) != len(p.source) ||
-		len(o.sinks) != len(p.sinks) || len(o.fromParam) != len(p.fromParam) {
-		return false
-	}
-	for i := range o.fromParam {
-		if !sameKinds(o.fromParam[i], p.fromParam[i]) {
-			return false
-		}
-	}
-	for from, to := range o.between {
-		if !sameKinds(to, p.between[from]) {
-			return false
-		}
-	}
-	for prop, f := range o.source {
-		if !sameTaint(f, p.source[prop]) {
-			return false
-		}
-	}
-	for prop, sinks := range o.sinks {
-		if !sameSinks(sinks, p.sinks[prop]) {
-			return false
-		}
-	}
-	return true
-}
-
-// sameKinds compares two tables of kinds by property.
-func sameKinds(a, b map[string]Kinds) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for prop, k := range a {
-		if b[prop] != k {
-			return false
-		}
-	}
-	return true
-}
-
-// addKinds adds kinds to an entry of a table, which it creates if needed.
-func addKinds(table *map[string]Kinds, prop string, kinds Kinds) {
-	if *table == nil {
-		*table = map[string]Kinds{}
-	}
-	(*table)[prop] |= kinds
-}
-
-// labelOf returns the label of what a property of $this holds on entry to
-// the function being analyzed. These labels are below zero.
-func (a *analysis) labelOf(prop string) int {
-	label, ok := a.propLabels[prop]
-	if !ok {
-		if a.propLabels == nil {
-			a.propLabels = map[string]int{}
-		}
-		a.props = append(a.props, prop)
-		label = -len(a.props)
-		a.propLabels[prop] = label
-	}
-	return label
-}
-
-// propertyOf returns the property an object label stands for, and whether
-// the label is one.
-func (a *analysis) propertyOf(label int) (string, bool) {
-	switch {
-	case label == labelThis:
-		return wholeObject, true
-	case label < 0:
-		return a.props[-label-1], true
-	}
-	return "", false
-}
-
 // opaque reports whether the properties of a class cannot be told apart
 // from outside: reading $o->name or $o['name'] runs a method of the class,
 // which may return what another property holds.
@@ -182,50 +84,44 @@ func (a *analysis) hides(prop string) bool {
 	return a.eng.prog.opaque(class) && !a.eng.prog.declares(class, strings.TrimPrefix(first, "->"))
 }
 
-// own narrows the taint of $this as a whole, read through one property, to
-// the label of that property.
-func (a *analysis) own(p ir.Place, prop string, whole fact) fact {
-	if p.Root != ir.RootVar || p.Name != "this" || !strings.HasPrefix(prop, "->") || !a.hasThis() ||
-		whole.count(labelThis) == 0 || a.hides(prop) {
-		return whole
-	}
-	out := make(fact, 0, len(whole))
-	for _, it := range whole {
-		if it.label == labelThis {
-			it.label = a.labelOf(prop)
-			out = join(out, fact{it})
-			continue
-		}
-		out = join(out, fact{it})
-	}
-	return out
-}
-
 // fieldPath returns the name of the field an access path ends in, as cells
-// know it: the first step, and the second when it is a property. The name is
-// empty when the first step is not known. exact is false when the path goes
-// deeper than the name.
+// know it: the first step, and the second. The name is empty when the first
+// step is a property whose name is not known. exact is false when the path
+// goes deeper than the name, or through a key that is not known.
 func fieldPath(path []ir.Accessor) (name string, exact bool) {
 	if len(path) == 0 {
 		return "", true
 	}
-	name, ok := fieldName(path[0])
-	if !ok {
+	name, exact = fieldName(path[0])
+	if name == "" {
 		return "", false
 	}
 	if len(path) > 1 {
-		if prop, ok := fieldName(path[1]); ok && strings.HasPrefix(prop, "->") {
-			return name + nested + prop, len(path) == 2
+		inner, fixed := fieldName(path[1])
+		if inner == "" {
+			return name, false
 		}
+		return name + nested + inner, exact && fixed && len(path) == 2
 	}
-	return name, len(path) == 1
+	return name, exact
 }
 
-// property returns the place of a property of an object.
-func property(object ir.Place, prop string) ir.Place {
+// property returns the place of a field of a value.
+func property(object ir.Place, field string) ir.Place {
 	path := append([]ir.Accessor(nil), object.Path...)
-	for _, name := range strings.Split(prop, nested) {
-		path = append(path, ir.Accessor{Kind: ir.AccProp, Name: strings.TrimPrefix(name, "->")})
+	for _, name := range strings.Split(field, nested) {
+		switch {
+		case name == anyElement:
+			path = append(path, ir.Accessor{Kind: ir.AccIndex})
+		case name == anyKey:
+			path = append(path, ir.Accessor{Kind: ir.AccIndex, Key: ir.SpreadKey})
+		case strings.HasPrefix(name, "["):
+			path = append(path, ir.Accessor{Kind: ir.AccIndex, Key: ir.Const{Kind: ir.ConstString, Text: name[1:]}})
+		case strings.HasPrefix(name, "::"):
+			path = append(path, ir.Accessor{Kind: ir.AccStaticProp, Name: name[2:]})
+		default:
+			path = append(path, ir.Accessor{Kind: ir.AccProp, Name: strings.TrimPrefix(name, "->")})
+		}
 	}
 	object.Path = path
 	return object
@@ -235,10 +131,16 @@ func property(object ir.Place, prop string) ir.Place {
 // wholeObject asks for everything reachable from it.
 func (a *analysis) propertyFact(e *env, recv ir.Value, flat fact, prop string, span ir.Span) fact {
 	p, ok := recv.(ir.Place)
-	if !ok || prop == wholeObject || a.source(p) != nil {
+	if !ok || prop == wholeObject {
 		return flat
 	}
 	q := property(p, prop)
+	if a.source(p) != nil || a.source(q) != nil {
+		if strings.Contains(prop, anyElement) || strings.Contains(prop, anyKey) || a.source(q) == nil {
+			return flat
+		}
+		return a.read(e, q, span)
+	}
 	if a.objectSource(q) != 0 {
 		return flat
 	}
@@ -298,7 +200,7 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 		return false
 	}
 	base, _ := fieldPath(src.Path)
-	if base == "" {
+	if base == "" || base == anyElement {
 		return false
 	}
 	props := map[string]bool{}
@@ -308,12 +210,17 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 		}
 	}
 	c := a.cellOf(e, src)
-	whole := a.own(src, base, c.whole)
 	for _, ff := range c.fields {
 		note(ff.name)
-		if ff.name == base {
-			whole = join(whole, ff.f)
-		}
+	}
+	whole := a.narrow(src, base, c.whole)
+	if ff := c.entry(base); ff != nil && ff.own {
+		whole = ff.f
+	} else if ff != nil {
+		whole = join(whole, ff.f)
+	}
+	if ff := c.entry(anyElement); ff != nil && base[0] == '[' {
+		whole = join(whole, ff.f)
 	}
 	if store := a.eng.stored[src.Name]; store != nil && src.Root == ir.RootVar && a.eng.stores[src.Name] {
 		for name := range store.fields {
@@ -354,10 +261,8 @@ func (a *analysis) putObject(e *env, dst ir.Place, c cell, span ir.Span) bool {
 	rest := cell{whole: c.whole}
 	var props []fieldFact
 	for _, ff := range folded(c.fields) {
-		if strings.HasPrefix(ff.name, "->") {
+		if len(ff.f) > 0 {
 			props = append(props, ff)
-		} else {
-			rest.whole = join(rest.whole, ff.f)
 		}
 	}
 	if len(props) == 0 {
@@ -374,38 +279,24 @@ func (a *analysis) putObject(e *env, dst ir.Place, c cell, span ir.Span) bool {
 	return true
 }
 
-// leaveObject records in the summary what the function leaves in $this.
-func (a *analysis) leaveObject(e *env) {
-	this := ir.Var("this")
-	c := a.cellOf(e, this)
-	opaque := a.eng.prog.opaque(normName(a.fn.Class))
-	var record func(prop string, f fact)
-	record = func(prop string, f fact) {
-		if opaque && prop != wholeObject && prop != anyProperty {
-			record(anyProperty, f)
-		}
-		if !strings.HasPrefix(prop, "->") {
-			prop = wholeObject
-		}
-		flow := &a.sum.object
-		for _, it := range a.guarded(e, this, f) {
-			from, own := a.propertyOf(it.label)
-			switch {
-			case own:
-				if from != prop {
-					table := flow.between[from]
-					addKinds(&table, prop, it.kinds)
-					flow.between[from] = table
+// scalar reports whether every declaration of a property of a class gives it
+// a type that holds only numbers and booleans.
+func (p *program) scalar(class string, acc ir.Accessor) bool {
+	if acc.Kind != ir.AccProp || acc.Name == "" {
+		return false
+	}
+	found := false
+	for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
+		for _, info := range p.classes[c] {
+			for _, prop := range info.decl.Props {
+				if prop.Name == acc.Name && !prop.Static {
+					if !scalarType(prop.Type) {
+						return false
+					}
+					found = true
 				}
-			case it.label == labelSource:
-				flow.source[prop] = join(flow.source[prop], fact{it})
-			case it.label-labelParam < len(flow.fromParam):
-				addKinds(&flow.fromParam[it.label-labelParam], prop, it.kinds)
 			}
 		}
 	}
-	record(wholeObject, c.whole)
-	for _, ff := range c.fields {
-		record(ff.name, ff.f)
-	}
+	return found
 }

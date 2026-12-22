@@ -24,6 +24,10 @@ type unit struct {
 	index int // position in file.Functions
 	fn    *ir.Function
 
+	// source is the function as the frontend gave it; fn is what is
+	// analyzed, with its loops made explicit (see loop.go).
+	source *ir.Function
+
 	// A variant is a function analyzed for some constant arguments: base is
 	// the function for any argument and consts the parameters it fixes (see
 	// variant.go). The function keeps its variants and the parameters that
@@ -39,13 +43,23 @@ type unit struct {
 	findings []finding
 	runs     int
 
+	// deadEnds are the blocks that control never leaves the normal way: they
+	// call a function that throws or ends the request.
+	deadEnds map[int]bool
+
+	// changes are the variables the function writes to, for the ones it
+	// gets by reference.
+	changes map[string]bool
+
 	calls     int  // calls to functions of the program, in the last run
 	notSolved bool // the last run gave up
+	coarse    bool // the summary leaves out the fields: there were too many
 
 	// callees are the functions of the program that each call of this one
 	// may run, and the files that each include may load. They do not
 	// depend on the flow, and are worked out before the analysis.
 	callees map[*ir.Instr][]*unit
+	guesses map[*ir.Instr]bool // the calls whose callees are only likely
 
 	rank   int // place in the order of the analysis (see schedule.go)
 	queued bool
@@ -89,6 +103,7 @@ type program struct {
 	sortedPaths []string
 
 	ancestors map[string][]string // what each class of the program inherits from
+	heirs     map[string][]string // the classes of the program that inherit from a class, of the program or not
 	opaques   map[string]bool     // the opaque classes (see object.go)
 	fixed     map[string]bool     // properties that an opaque class declares
 }
@@ -114,6 +129,7 @@ func newProgram(files []*ir.File) *program {
 		classes:   map[string][]*classInfo{},
 		methods:   map[string][]*unit{},
 		ancestors: map[string][]string{},
+		heirs:     map[string][]string{},
 		opaques:   map[string]bool{},
 		fixed:     map[string]bool{},
 		paths:     make(map[string]*ir.File, len(files)),
@@ -127,7 +143,7 @@ func newProgram(files []*ir.File) *program {
 			if len(fn.Blocks) == 0 {
 				continue
 			}
-			u := &unit{id: len(p.units), file: file, index: i, fn: fn, sum: &summary{}}
+			u := &unit{id: len(p.units), file: file, index: i, fn: withLoops(fn), source: fn, sum: &summary{}}
 			units[i] = u
 			p.units = append(p.units, u)
 			if fn.Kind == ir.FuncNamed {
@@ -153,6 +169,11 @@ func newProgram(files []*ir.File) *program {
 	sort.Strings(p.sortedPaths)
 	for class := range p.classes {
 		p.ancestors[class] = p.inherited(class)
+	}
+	for _, class := range sortedKeys(p.ancestors) {
+		for _, from := range p.ancestors[class] {
+			p.heirs[from] = append(p.heirs[from], class)
+		}
 	}
 	p.findOpaque()
 	return p
@@ -219,6 +240,46 @@ func (p *program) findMethod(class, method string) []*unit {
 		}
 	}
 	return nil
+}
+
+// implementations returns the methods with a name that the classes that
+// inherit from a class declare: what a call on an interface, on an abstract
+// class or on a class of a library may run. There are none when they are too
+// many to tell anything.
+func (p *program) implementations(class, method string) []*unit {
+	var out []*unit
+	for _, heir := range p.heirs[class] {
+		for _, info := range p.classes[heir] {
+			if u := info.methods[method]; u != nil {
+				out = append(out, u)
+			}
+		}
+	}
+	if len(out) > maxCandidates {
+		return nil
+	}
+	return out
+}
+
+// propertyClass returns the class that the declaration of a property gives
+// it, or "" when there is no declaration or two that differ.
+func (p *program) propertyClass(class, name string) string {
+	out := ""
+	for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
+		for _, info := range p.classes[c] {
+			for _, prop := range info.decl.Props {
+				if prop.Name != name || prop.Static {
+					continue
+				}
+				declared := normName(prop.Class)
+				if declared == "" || out != "" && out != declared {
+					return ""
+				}
+				out = declared
+			}
+		}
+	}
+	return out
 }
 
 // function returns the functions with a name. When the calling file

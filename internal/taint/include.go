@@ -318,8 +318,8 @@ func (a *analysis) findWrites() {
 	}
 }
 
-// leaves returns the state the top-level code hands back when it ends.
-func (a *analysis) leaves(st state) state {
+// handBack returns the state the top-level code hands back when it ends.
+func (a *analysis) handBack(st state) state {
 	out := a.visible(st)
 	for k := range out {
 		if !a.written[k] {

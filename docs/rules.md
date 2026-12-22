@@ -85,7 +85,7 @@ Sources, sinks, sanitizers, propagators and guards select calls with one matcher
 | `method: { class: C, name: m }` | A method of class `C`, and of every class that extends or implements it. It covers instance calls, static calls `C::m()` and `new C`, where the method is `__construct`. |
 | `construct: c` | A language construct: `echo`, `print`, `exit`, `eval`, `include`, `include_once`, `require`, `require_once` or `shell_exec`. |
 
-Names compare the way PHP resolves them: case-insensitive, leading backslash ignored. A `function` or `class` name is a PHP name. The method name has no namespace. A guard accepts only `function`.
+Names compare the way PHP resolves them: case-insensitive, leading backslash ignored. A `function` or `class` name is a PHP name. The method name has no namespace. A guard accepts `function` and, for a static method, `method`.
 
 `unknown-receiver: match` is the one option of a method matcher. It is written next to `method`, not inside it:
 
@@ -208,6 +208,7 @@ propagators:
 | `id`, matcher, `unknown-receiver` | as above | as above |
 | `removes` | required: `all` or a non-empty list of kinds | not accepted |
 | `within` | optional: `quotes` | not accepted |
+| `when` | optional: see below | not accepted |
 | `from` | `arg[N]`, `arg[*]` or `receiver`. Default `arg[*]`. | Same, but required. |
 | `to` | `return`, `receiver` or `arg[N]`. Default `return`. | Same. Default `return`. |
 
@@ -224,7 +225,7 @@ sanitizers:
     within: quotes
 ```
 
-`quotes` is the only value. Single and double quotes count; backticks do not. Any other value is an error, and so is `within` on a propagator, a guard or any other entry:
+`quotes` is the only value of `within`. Single and double quotes count; backticks do not. Any other value is an error, and so is `within` on a propagator, a guard or any other entry:
 
 ```console
 $ sink-php rules validate bad
@@ -232,6 +233,17 @@ sink-php: bad/a.yaml:7:13: within is quotes, found "tags"
 ```
 
 The shipped SQL pack marks `mysqli_real_escape_string`, `mysql_real_escape_string`, `mysql_escape_string`, `addslashes`, `pg_escape_string`, `sqlite_escape_string`, `mysqli::real_escape_string`, `mysqli::escape_string` and `SQLite3::escapeString`. `pg_escape_literal` and `PDO::quote` add the quotes themselves and are plain sanitizers. How the engine reads the string, and what it does not see, is in [Quoting context](design.md#quoting-context).
+
+**Depending on a constant.** What `filter_var` does is chosen by its second argument. `when` restricts an entry to the calls where argument `arg` is one of the constants in `is`, written as names of constants or as text and compared without regard to case. Other calls are treated as if the entry did not exist.
+
+```yaml
+sanitizers:
+  - id: php.filter-var.validate
+    function: filter_var
+    from: arg[0]
+    when: { arg: 1, is: [FILTER_VALIDATE_INT, FILTER_VALIDATE_IP] }
+    removes: all
+```
 
 A flow to `arg[N]` is for a function that fills an argument passed by reference. The argument at that position, when it is a variable, is written with the taint of the `from` position. `arg[*]` is not accepted as `to`. The PHP pack describes four such functions:
 
@@ -281,11 +293,12 @@ guards:
 | Key | Required | Value |
 | --- | --- | --- |
 | `id` | yes | Unique. |
-| `function` | yes | A function. A guard has no other matcher. |
+| `function` or `method` | yes | A function, or a static method: `method: { class: Ramsey\Uuid\Uuid, name: isValid }`. `unknown-receiver` is not accepted. |
 | `arg` | yes | The argument that is checked. |
 | `removes` | yes | `all` or a non-empty list of kinds. |
 | `trusted` | no | A non-empty list of other argument positions that must carry no taint from a source for the check to count. `in_array($x, $list)` says nothing when the request chose `$list`. A list held in a parameter or a property is trusted. |
 | `safe-pattern` | no | The argument that holds a regular expression. The check counts only when it is a string literal that matches the whole value and allows nothing but letters, digits, `_`, `-` and `.`. A range in a class must stay within the digits or within one case of the letters. |
+| `when` | no | The check counts only for some values of another argument, as in a sanitizer. |
 
 What a guard teaches the analysis, and what it cannot see, is described in [Validation guards](design.md#validation-guards).  List in `removes` only the kinds the check really excludes: a check that proves a value is a number does not make it safe for a kind that numbers can carry.
 
@@ -393,7 +406,7 @@ echo $name;
 
 ```console
 $ sink-php rules validate security
-ok: 7 kinds, 7 rules, 38 sources, 102 sinks, 151 sanitizers and propagators, 17 guards
+ok: 7 kinds, 7 rules, 38 sources, 102 sinks, 192 sanitizers and propagators, 21 guards
 $ sink-php scan --rules security t.php
 t.php:3:1: Untrusted data from `acme_input()` reaches `->run()` [php/sql-injection]
     $db->run("SELECT * FROM t WHERE n = '$name'");

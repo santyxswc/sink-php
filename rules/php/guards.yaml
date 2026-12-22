@@ -84,3 +84,38 @@ guards:
     arg: 1
     safe-pattern: 0
     removes: all
+
+  # Filters that let through only a number, a boolean or an address. The
+  # ones for URLs, e-mail addresses and domains accept quotes and markup.
+  - id: php.guard.filter-var
+    function: filter_var
+    arg: 0
+    when: { arg: 1, is: [FILTER_VALIDATE_INT, FILTER_VALIDATE_FLOAT, FILTER_VALIDATE_BOOLEAN, FILTER_VALIDATE_BOOL, FILTER_VALIDATE_IP, FILTER_VALIDATE_MAC] }
+    removes: all
+
+  # UUID: hexadecimal digits and dashes.
+  - id: php.guard.ramsey-uuid
+    method: { class: Ramsey\Uuid\Uuid, name: isValid }
+    arg: 0
+    removes: all
+  - id: php.guard.symfony-uuid
+    method: { class: Symfony\Component\Uid\Uuid, name: isValid }
+    arg: 0
+    removes: all
+  - id: php.guard.symfony-ulid
+    method: { class: Symfony\Component\Uid\Ulid, name: isValid }
+    arg: 0
+    removes: all
+
+sanitizers:
+  # The same filters return the value they checked, or false or null.
+  - id: php.filter-var.validate
+    function: filter_var
+    from: arg[0]
+    when: { arg: 1, is: [FILTER_VALIDATE_INT, FILTER_VALIDATE_FLOAT, FILTER_VALIDATE_BOOLEAN, FILTER_VALIDATE_BOOL, FILTER_VALIDATE_IP, FILTER_VALIDATE_MAC, FILTER_SANITIZE_NUMBER_INT, FILTER_SANITIZE_NUMBER_FLOAT] }
+    removes: all
+  - id: php.filter-var.escape
+    function: filter_var
+    from: arg[0]
+    when: { arg: 1, is: [FILTER_SANITIZE_SPECIAL_CHARS, FILTER_SANITIZE_FULL_SPECIAL_CHARS, FILTER_SANITIZE_ENCODED] }
+    removes: [html]

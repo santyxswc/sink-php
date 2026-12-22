@@ -234,15 +234,28 @@ func (f fact) step(path string, span ir.Span, text string) fact {
 type fieldFact struct {
 	name string
 	f    fact
+
+	// own is set when the field was written after the value it is in, so
+	// that what taints the value as a whole does not reach the field:
+	// after $row = $_POST and $row['n'] = 1, the element n is clean.
+	own bool
 }
 
-// maxFields bounds how many fields a cell tracks one by one. Past it the
-// fields are folded into the taint of the whole value.
-const maxFields = 16
+// maxFields bounds how many fields a cell tracks one by one. Past it they
+// are folded: first the ones nested in others, then the elements of an
+// array into the element whose key is not known, then all of them into the
+// taint of the whole value.
+const maxFields = 24
 
-// nested joins the name of a field and that of a property of the object the
-// field holds: $this->db->name is the field "->db" + nested + "->name".
+// nested joins the name of a field and that of a field of the value it
+// holds: $this->db->name is the field "->db" + nested + "->name".
 const nested = "\x00"
+
+// Names of the fields that the source does not fix.
+const (
+	anyElement = "[\x01" // the element of an array under a key only known at run time
+	anyKey     = "[\x02" // the keys of an array that are only known at run time
+)
 
 // outer returns the field a nested one is in, and whether it is nested.
 func outer(name string) (string, bool) {
@@ -250,11 +263,18 @@ func outer(name string) (string, bool) {
 	return base, ok
 }
 
+// split returns what comes before the last part of a field name, and that
+// part.
+func split(name string) (prefix, last string) {
+	i := strings.Index(name, nested)
+	return name[:i+1], name[i+1:]
+}
+
 // cell is the taint of one variable: of the value as a whole, and of the
 // fields that were written one by one, such as $a['id'] or $o->name. The
-// analysis is field sensitive one level deep, and two for the properties of
-// an object that a field holds; deeper paths fold into the last field told
-// apart. Cells are immutable.
+// analysis tells apart two levels of them; deeper paths fold into the last
+// field told apart. The taint of the whole value is also that of every
+// field and every key that has no entry. Cells are immutable.
 type cell struct {
 	whole  fact
 	fields []fieldFact // sorted by name
@@ -272,17 +292,63 @@ func (c cell) flat() fact {
 	return out
 }
 
-// field returns the taint written to one field, not counting the taint of
-// the whole value.
-func (c cell) field(name string) fact {
-	var out fact
-	base, isNested := outer(name)
-	for _, ff := range c.fields {
-		if within(ff.name, name) || isNested && ff.name == base {
-			out = join(out, ff.f)
+// entry returns the field with a name, or nil.
+func (c cell) entry(name string) *fieldFact {
+	for i := range c.fields {
+		if c.fields[i].name == name {
+			return &c.fields[i]
 		}
 	}
-	return out
+	return nil
+}
+
+// field returns the taint a read of one field finds in the fields, and
+// whether that is all of it: when it is not, the taint of the whole value
+// counts too.
+func (c cell) field(name string) (out fact, all bool) {
+	if len(c.fields) == 0 {
+		return nil, false
+	}
+	base, isNested := outer(name)
+	prefix, last := split(name)
+	if ff := c.entry(name); ff != nil && ff.own {
+		all = true
+	} else if isNested {
+		if ff := c.entry(base); ff != nil && ff.own {
+			all = true
+		}
+	}
+	exact := all && c.entry(name) != nil && c.entry(name).own
+	for _, ff := range c.fields {
+		switch {
+		case within(ff.name, name):
+		case exact:
+			continue
+		case isNested && ff.name == base:
+		case last == anyKey || !strings.HasPrefix(ff.name, prefix):
+			continue
+		case last == anyElement:
+			// Any element, or any property of an object that is
+			// iterated over.
+			if inside := ff.name[len(prefix):]; inside == anyKey || prefix == "" && ff.name == anyKey {
+				continue
+			}
+		case last[0] == '[' && ff.name == prefix+anyElement:
+		default:
+			continue
+		}
+		out = join(out, ff.f)
+	}
+	return out, all
+}
+
+// value returns the taint of a read of one field.
+func (c cell) value(name string) fact {
+	f, all := c.field(name)
+	if all {
+		return f
+	}
+	return join(c.whole, f)
 }
 
 // within reports whether a field is another one, or is nested in it.
@@ -290,21 +356,98 @@ func within(name, field string) bool {
 	return name == field || strings.HasPrefix(name, field) && strings.HasPrefix(name[len(field):], nested)
 }
 
-// folded returns the fields with the nested ones joined into the field they
-// are in, sorted by name.
-func folded(fields []fieldFact) []fieldFact {
+// reaches reports whether a write that may or may not change one field, or a
+// field inside it, may change another.
+func reaches(written, field string) bool {
+	if within(field, written) {
+		return true
+	}
+	prefix, last := split(written)
+	if last != anyElement || !strings.HasPrefix(field, prefix+"[") {
+		return false
+	}
+	first, _ := outer(field[len(prefix):])
+	return first != anyKey
+}
+
+// renamed returns the fields under other names, the ones that get the same
+// name joined, sorted.
+func renamed(fields []fieldFact, rename func(string) string) []fieldFact {
 	var out []fieldFact
 	at := map[string]int{}
 	for _, ff := range fields {
-		base, _ := outer(ff.name)
-		if i, ok := at[base]; ok {
-			out[i].f = join(out[i].f, ff.f)
-			continue
+		name := rename(ff.name)
+		i, ok := at[name]
+		if !ok {
+			i = len(out)
+			at[name] = i
+			out = append(out, fieldFact{name: name})
 		}
-		at[base] = len(out)
-		out = append(out, fieldFact{base, ff.f})
+		out[i].f = join(out[i].f, ff.f)
+		out[i].own = out[i].own || ff.own && ff.name == name
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out
+}
+
+// folded returns the fields with the nested ones joined into the field they
+// are in.
+func folded(fields []fieldFact) []fieldFact {
+	return renamed(fields, func(name string) string {
+		base, _ := outer(name)
+		return base
+	})
+}
+
+// unknownKey returns the name of a field with its last part, when it is an
+// element, replaced by the element whose key is not known.
+func unknownKey(name string) string {
+	if prefix, last := split(name); last[0] == '[' && last != anyKey {
+		return prefix + anyElement
+	}
+	return name
+}
+
+// bounded returns a cell with no more fields than the bound.
+func bounded(c cell) cell {
+	if len(c.fields) <= maxFields {
+		return c
+	}
+	for _, fold := range []func([]fieldFact) []fieldFact{
+		func(fields []fieldFact) []fieldFact {
+			return renamed(fields, func(name string) string {
+				if _, isNested := outer(name); isNested {
+					return unknownKey(name)
+				}
+				return name
+			})
+		},
+		folded,
+		func(fields []fieldFact) []fieldFact { return renamed(fields, unknownKey) },
+	} {
+		if c.fields = fold(c.fields); len(c.fields) <= maxFields {
+			return c
+		}
+	}
+	return cell{whole: c.flat()}
+}
+
+// taint returns the cell after a write that may have changed any part of
+// the value.
+func (c cell) taint(f fact) cell {
+	if len(f) == 0 {
+		return c
+	}
+	out := cell{whole: join(c.whole, f), fields: c.fields}
+	for i := range c.fields {
+		if !c.fields[i].own || covers(c.fields[i].f, f) {
+			continue
+		}
+		if &out.fields[0] == &c.fields[0] {
+			out.fields = append([]fieldFact(nil), c.fields...)
+		}
+		out.fields[i].f = join(out.fields[i].f, f)
+	}
 	return out
 }
 
@@ -314,101 +457,103 @@ func (c cell) withField(name string, f fact, weak bool) cell {
 	out := cell{whole: c.whole, fields: make([]fieldFact, 0, len(c.fields)+1)}
 	found := false
 	for _, ff := range c.fields {
-		if ff.name != name {
-			if weak || !within(ff.name, name) {
-				out.fields = append(out.fields, ff)
-			}
+		switch {
+		case !weak && within(ff.name, name):
 			continue
+		case weak && ff.name == name:
+			found = true
+			ff.f = join(ff.f, f)
+		case weak && ff.own && reaches(name, ff.name):
+			ff.f = join(ff.f, f)
 		}
-		found = true
-		if weak {
-			f = join(ff.f, f)
-		}
-		if len(f) > 0 {
-			out.fields = append(out.fields, fieldFact{name, f})
-		}
+		out.fields = append(out.fields, ff)
 	}
-	if !found && len(f) > 0 {
-		if len(out.fields) >= maxFields {
-			if base, ok := outer(name); ok {
-				return cell{whole: out.whole, fields: folded(out.fields)}.withField(base, f, true)
-			}
-			if out.fields = folded(out.fields); len(out.fields) >= maxFields {
-				out.whole = join(out.whole, f)
-				return out
-			}
-		}
-		out.fields = append(out.fields, fieldFact{name, f})
-		sort.Slice(out.fields, func(i, j int) bool { return out.fields[i].name < out.fields[j].name })
+	if found {
+		return out
 	}
-	return out
+	added := fieldFact{name: name, f: f}
+	if !weak {
+		// Only a field that would read as tainted needs to say that what
+		// it holds is all there is.
+		added.own = len(out.value(name)) > 0
+	}
+	if len(f) == 0 && !added.own {
+		return out
+	}
+	out.fields = append(out.fields, added)
+	sort.Slice(out.fields, func(i, j int) bool { return out.fields[i].name < out.fields[j].name })
+	return bounded(out)
 }
 
 // mapFacts returns the cell with fn applied to every fact in it.
 func (c cell) mapFacts(fn func(fact) fact) cell {
 	out := cell{whole: fn(c.whole)}
+	tainted := len(out.whole) > 0
 	for _, ff := range c.fields {
-		if f := fn(ff.f); len(f) > 0 {
-			out.fields = append(out.fields, fieldFact{ff.name, f})
+		ff.f = fn(ff.f)
+		if len(ff.f) > 0 || ff.own {
+			out.fields = append(out.fields, ff)
 		}
+		tainted = tainted || len(ff.f) > 0
+	}
+	if !tainted {
+		return cell{}
 	}
 	return out
 }
 
-// joinCells merges b into a and reports whether anything grew.
+// joinCells merges b into a and reports whether anything grew: whether some
+// part of the value reads as more than it did in a.
 func joinCells(a, b cell) (cell, bool) {
 	whole, grew := union(a.whole, b.whole)
-	fields, copied := a.fields, false
-	own := func() {
-		if !copied {
-			fields = append(make([]fieldFact, 0, len(a.fields)+len(b.fields)), a.fields...)
-			copied = true
-		}
+	if len(a.fields) == 0 && len(b.fields) == 0 {
+		return cell{whole: whole}, grew
 	}
-	added := false
-	for _, bf := range b.fields {
-		at := -1
-		for i := range fields {
-			if fields[i].name == bf.name {
-				at = i
-				break
-			}
+	fields := make([]fieldFact, 0, len(a.fields)+len(b.fields))
+	i, j := 0, 0
+	for i < len(a.fields) || j < len(b.fields) {
+		var name string
+		var x, y *fieldFact
+		if i < len(a.fields) {
+			x, name = &a.fields[i], a.fields[i].name
 		}
-		if at < 0 {
-			// A field the whole value already accounts for adds nothing.
-			// Skipping it is also what keeps the fold below from undoing
-			// itself on the next join.
-			if covers(whole, bf.f) {
-				continue
+		if j < len(b.fields) && (x == nil || b.fields[j].name <= name) {
+			if y = &b.fields[j]; y.name != name {
+				x, name = nil, y.name
 			}
-			if base, ok := outer(bf.name); ok {
-				i := sort.Search(len(a.fields), func(i int) bool { return a.fields[i].name >= base })
-				if i < len(a.fields) && a.fields[i].name == base && covers(join(whole, a.fields[i].f), bf.f) {
-					continue
-				}
-			}
-			own()
-			fields = append(fields, bf)
-			added, grew = true, true
-			continue
+			j++
 		}
-		if merged, g := union(fields[at].f, bf.f); g {
-			own()
-			fields[at].f = merged
+		if x != nil {
+			i++
+		}
+		before, more := a.value(name), b.value(name)
+		if !covers(before, more) {
 			grew = true
 		}
-	}
-	if added {
-		if len(fields) > maxFields {
-			fields = folded(fields)
+		if x != nil && x.own || y != nil && y.own {
+			// The field stays apart from the whole value only if it is so
+			// on both sides. Otherwise it reads the whole value as before,
+			// instead of keeping a copy of its taint.
+			_, allBefore := a.field(name)
+			_, allMore := b.field(name)
+			if (allBefore || len(a.whole) == 0) && (allMore || len(b.whole) == 0) {
+				fields = append(fields, fieldFact{name: name, f: join(before, more), own: true})
+				continue
+			}
 		}
-		if len(fields) > maxFields {
-			out := cell{whole: whole, fields: fields}
-			return cell{whole: out.flat()}, true
+		var f fact
+		if x != nil {
+			f = x.f
 		}
-		sort.Slice(fields, func(i, j int) bool { return fields[i].name < fields[j].name })
+		if y != nil {
+			f = join(f, y.f)
+		}
+		fields = append(fields, fieldFact{name: name, f: f})
 	}
-	return cell{whole: whole, fields: fields}, grew
+	if !grew {
+		return a, false
+	}
+	return bounded(cell{whole: whole, fields: fields}), true
 }
 
 // state maps variables to their cells. Only tainted variables have an

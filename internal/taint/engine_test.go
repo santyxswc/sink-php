@@ -10,6 +10,7 @@ package taint_test
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -64,7 +65,13 @@ func analyze(t testing.TB, sources ...string) []domain.Finding {
 		}
 		files = append(files, res.IR)
 	}
-	findings, stats := taint.Analyze(context.Background(), model, files)
+	findings, stats, err := taint.AnalyzeSettled(context.Background(), model, files, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alone, _ := taint.Analyze(context.Background(), model, files, 1); !reflect.DeepEqual(alone, findings) {
+		t.Fatalf("one worker finds %v, four find %v", summarize(alone), summarize(findings))
+	}
 	if stats.NotSolved != 0 || stats.NotSettled != 0 {
 		t.Fatalf("the analysis did not converge: %+v", stats)
 	}

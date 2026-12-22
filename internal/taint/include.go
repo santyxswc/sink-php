@@ -64,11 +64,7 @@ func pathParts(v ir.Value, defs map[int]*ir.Instr, out []pathPart, budget *int) 
 // A pattern that fixes no directory at all is not followed: it would match
 // every file.
 func (a *analysis) includeTargets(in *ir.Instr) []*unit {
-	if cached, ok := a.eng.includes[in]; ok {
-		return cached
-	}
 	var targets []*unit
-	defer func() { a.eng.includes[in] = targets }()
 	if len(in.Args) == 0 {
 		return nil
 	}
@@ -143,12 +139,12 @@ func (a *analysis) includeTargets(in *ir.Instr) []*unit {
 	}
 	// The same expression is written in many files of a program, and each
 	// pattern costs a pass over every path: the answer is kept.
-	matches, seen := a.eng.patterns[pattern.String()]
+	matches, seen := a.eng.patterns.Load(pattern.String())
 	if !seen {
 		matches = matchPaths(prog, pattern.String(), ending, inside)
-		a.eng.patterns[pattern.String()] = matches
+		a.eng.patterns.Store(pattern.String(), matches)
 	}
-	for _, file := range matches {
+	for _, file := range matches.([]*ir.File) {
 		add(file)
 	}
 	if len(targets) > maxIncludeTargets {
@@ -222,11 +218,7 @@ func (a *analysis) visible(st state) state {
 // of the statement, so the variables here are its input and the variables
 // it leaves are visible after the statement.
 func (a *analysis) include(e *env, in *ir.Instr) {
-	for _, t := range a.includeTargets(in) {
-		if t.dependents == nil {
-			t.dependents = map[*unit]struct{}{}
-		}
-		t.dependents[a.u] = struct{}{}
+	for _, t := range a.u.callees[in] {
 		if a.report {
 			merged, _ := joinStates(a.entries[t], a.handOver(e.m))
 			a.entries[t] = merged

@@ -620,9 +620,8 @@ Outside the seven classes, not scored: Psalm reports `TaintedHardcodedSecret`
 `weak-crypto` (21) and `phpinfo-use` (1).
 
 Time and peak memory of one scan of DVWA, median of three runs, measured with
-v0.5.0. Run side by side on a busier machine, v0.6.0 takes the same time on
-DVWA; on the Laravel framework it takes about 1.6 times as long as v0.5.0 and
-17% more memory, the price of a summary for each set of constants:
+v0.5.0. The engine is faster since; [ADR 0004](adr/0004-engine-performance.md)
+has the numbers:
 
 | Tool | Wall time | Range of the three runs | Peak memory (RSS) |
 |------|-----------|-------------------------|-------------------|

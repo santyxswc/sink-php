@@ -383,7 +383,7 @@ func (a *analysis) runQuery(e *env, in *ir.Instr, arg, params ir.Value) fact {
 			})
 			continue
 		}
-		a.eng.storeReaders[a.u] = struct{}{}
+		a.readsStore = true
 		for _, table := range q.tables {
 			rows := a.eng.stored[tablePrefix+table]
 			var f fact

@@ -11,6 +11,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/santyxswc/sink-php/internal/ir"
 )
@@ -32,11 +33,22 @@ type unit struct {
 	variants map[string]*unit
 	switches []int
 	passed   map[string]bool // parameters the function hands to other calls
-	studied  bool
+	study    sync.Once
 
 	sum      *summary
 	findings []finding
 	runs     int
+
+	calls     int  // calls to functions of the program, in the last run
+	notSolved bool // the last run gave up
+
+	// callees are the functions of the program that each call of this one
+	// may run, and the files that each include may load. They do not
+	// depend on the flow, and are worked out before the analysis.
+	callees map[*ir.Instr][]*unit
+
+	rank   int // place in the order of the analysis (see schedule.go)
+	queued bool
 
 	// ends is the quote state the text of each variable ends in, worked
 	// out once, the first time the function builds a string.
@@ -44,7 +56,7 @@ type unit struct {
 
 	// dependents are the units that used this unit's summary and must be
 	// analyzed again when it changes.
-	dependents map[*unit]struct{}
+	dependents []*unit
 
 	// captured is the state the unit starts from when its code runs inside
 	// another scope: the variables a closure takes from the code that
@@ -76,9 +88,9 @@ type program struct {
 	paths       map[string]*ir.File // files by slash-separated path
 	sortedPaths []string
 
-	ancestors map[string][]string // memo of ancestorsOf
-	opaques   map[string]bool     // memo of opaque
-	fixed     map[string]bool     // properties that an opaque class declares; built by magic
+	ancestors map[string][]string // what each class of the program inherits from
+	opaques   map[string]bool     // the opaque classes (see object.go)
+	fixed     map[string]bool     // properties that an opaque class declares
 }
 
 // normName returns a function or class name the way the index stores it.
@@ -103,6 +115,7 @@ func newProgram(files []*ir.File) *program {
 		methods:   map[string][]*unit{},
 		ancestors: map[string][]string{},
 		opaques:   map[string]bool{},
+		fixed:     map[string]bool{},
 		paths:     make(map[string]*ir.File, len(files)),
 	}
 	for _, file := range files {
@@ -138,6 +151,10 @@ func newProgram(files []*ir.File) *program {
 		}
 	}
 	sort.Strings(p.sortedPaths)
+	for class := range p.classes {
+		p.ancestors[class] = p.inherited(class)
+	}
+	p.findOpaque()
 	return p
 }
 
@@ -147,10 +164,10 @@ func (p *program) hasClass(name string) bool { return len(p.classes[name]) > 0 }
 // ancestorsOf returns every class, interface and trait a class inherits
 // from, directly or not, nearest first. Names that the program does not
 // declare are included: a class may extend a built-in one.
-func (p *program) ancestorsOf(class string) []string {
-	if cached, ok := p.ancestors[class]; ok {
-		return cached
-	}
+func (p *program) ancestorsOf(class string) []string { return p.ancestors[class] }
+
+// inherited works out ancestorsOf.
+func (p *program) inherited(class string) []string {
 	seen := map[string]bool{class: true}
 	var out []string
 	queue := []string{class}
@@ -171,7 +188,6 @@ func (p *program) ancestorsOf(class string) []string {
 			}
 		}
 	}
-	p.ancestors[class] = out
 	return out
 }
 

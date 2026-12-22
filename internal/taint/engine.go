@@ -10,6 +10,8 @@ package taint
 import (
 	"context"
 	"sort"
+	"sync"
+	"sync/atomic"
 
 	"github.com/santyxswc/sink-php/internal/domain"
 	"github.com/santyxswc/sink-php/internal/ir"
@@ -35,14 +37,41 @@ type sinkReach struct {
 	kind  Kinds // one bit
 	how   Kinds // which of the three bits of the kind arrive at the sink (see quote.go)
 	loc   domain.Location
-	desc  string             // the sink, for messages
-	steps []domain.TraceStep // from the entry of the function to the sink
+	desc  string // the sink, for messages
+	route *route // from the entry of the function to the sink
+}
+
+// route is the way from an input of a function to a sink, one function at a
+// time. Summaries share the rest of the way with the summaries of the
+// functions they call; it becomes a list of steps only for a finding.
+type route struct {
+	why   *Step            // how the data got to the call or the sink
+	step  domain.TraceStep // the call that passes it on, or the sink
+	next  *route           // the way inside the function called
+	calls int              // calls from here to the sink
+}
+
+// steps writes a route out.
+func (r *route) steps() []domain.TraceStep {
+	out := append(traceOf(r.why), r.step)
+	if r.next == nil {
+		return out
+	}
+	for r = r.next; r != nil; r = r.next {
+		out = append(append(out, traceOf(r.why)...), r.step)
+	}
+	if len(out) > maxTraceSteps {
+		// Keep both ends: where the data came from and the sink.
+		half := maxTraceSteps / 2
+		out = append(out[:half:half], out[len(out)-half:]...)
+	}
+	return out
 }
 
 // maxSinksPerInput bounds how many sinks a summary records for one input.
 const maxSinksPerInput = 16
 
-// maxTraceSteps bounds the trace a summary carries for one sink.
+// maxTraceSteps bounds the trace of a flow that goes through calls.
 const maxTraceSteps = 24
 
 // param returns the kinds of a per-parameter table, tolerating short ones.
@@ -56,7 +85,7 @@ func param(table []Kinds, i int) Kinds {
 // equal reports whether two summaries tell callers the same thing. Traces
 // are not compared: they explain a flow, they do not change it.
 func (s *summary) equal(o *summary) bool {
-	if s.returnSource.kindsOf(labelSource) != o.returnSource.kindsOf(labelSource) || !s.object.equal(&o.object) {
+	if !sameTaint(s.returnSource, o.returnSource) || !s.object.equal(&o.object) {
 		return false
 	}
 	n := max(len(s.paramToReturn), len(o.paramToReturn),
@@ -78,6 +107,10 @@ func (s *summary) equal(o *summary) bool {
 	}
 	return true
 }
+
+// sameTaint reports whether two facts hold the same kinds from the same
+// origins.
+func sameTaint(a, b fact) bool { return covers(a, b) && covers(b, a) }
 
 // sameSinks compares two lists of sinks by kind and location.
 func sameSinks(a, b []sinkReach) bool {
@@ -123,15 +156,10 @@ type Engine struct {
 	model *Model
 	prog  *program
 
-	// queue holds the units to analyze, and queued tells by id which ones
-	// are in it.
-	queue  []*unit
-	queued []bool
-
-	// props are the properties of objects that have a label, in the order
-	// they were met (see object.go).
-	props      []string
-	propLabels map[string]int
+	// workers is how many functions are analyzed at the same time. The
+	// result does not depend on it.
+	workers int
+	order   schedule
 
 	sourceVars  map[string][]*Source // several sources may name one variable, each with its keys
 	sourceCalls map[matchKey][]*Source
@@ -144,8 +172,7 @@ type Engine struct {
 	withMethods map[string]bool     // methods that add data to a rendered template
 	classes     map[string]bool     // classes the model names
 
-	includes map[*ir.Instr][]*unit // resolved include statements
-	patterns map[string][]*ir.File // files matching an include pattern
+	patterns sync.Map // files matching an include pattern: string to []*ir.File
 
 	// globals is what the variables of the global scope may hold when the
 	// top-level code of any file ends. It is what "global $x" reads in a
@@ -172,13 +199,21 @@ type Engine struct {
 const maxRunsPerUnit = 48
 
 // Analyze runs the analysis over the files and returns the findings in a
-// stable order: by file, position and rule.
-func Analyze(ctx context.Context, model *Model, files []*ir.File) ([]domain.Finding, Stats) {
+// stable order: by file, position and rule. It analyzes as many functions
+// at a time as workers says; the findings are the same for any number.
+func Analyze(ctx context.Context, model *Model, files []*ir.File, workers int) ([]domain.Finding, Stats) {
+	eng := newEngine(ctx, model, files, workers)
+	eng.run()
+	return eng.findings(), eng.stats
+}
+
+// newEngine indexes the program and the model.
+func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int) *Engine {
 	eng := &Engine{
 		ctx:         ctx,
 		model:       model,
 		prog:        newProgram(files),
-		propLabels:  map[string]int{},
+		workers:     max(workers, 1),
 		sourceVars:  map[string][]*Source{},
 		sourceCalls: map[matchKey][]*Source{},
 		sinks:       map[matchKey][]*Sink{},
@@ -189,8 +224,6 @@ func Analyze(ctx context.Context, model *Model, files []*ir.File) ([]domain.Find
 		withMethods: map[string]bool{},
 		classes:     map[string]bool{},
 
-		includes:      map[*ir.Instr][]*unit{},
-		patterns:      map[string][]*ir.File{},
 		globalReaders: map[*unit]struct{}{},
 
 		stores:       map[string]bool{},
@@ -245,98 +278,175 @@ func Analyze(ctx context.Context, model *Model, files []*ir.File) ([]domain.Find
 	for _, o := range model.ObjectSources {
 		eng.classes[o.Class] = true
 	}
+	return eng
+}
 
-	eng.run()
-	return eng.findings(), eng.stats
+// outcome is what one analysis of a unit found, before it is merged into
+// what the engine knows.
+type outcome struct {
+	sum         *summary
+	found       []finding
+	closures    map[int]state
+	entries     map[*unit]state
+	exit        state
+	kept        map[string]*kept
+	calls       int
+	notSolved   bool
+	readsStore  bool
+	readsGlobal bool
 }
 
 // run analyzes every unit, then again every unit whose callees turned out
 // to do more than was known, until nothing changes.
+//
+// The units are taken in batches, callees before callers (see schedule.go).
+// The units of a batch are analyzed at the same time, each against what was
+// known before the batch, and what they found is merged one by one in the
+// order of the program: the result does not depend on which finished first.
 func (eng *Engine) run() {
-	units := eng.prog.units
-	eng.stats.Functions = len(units)
-	eng.queued = make([]bool, len(units))
-	push := eng.push
-	for _, u := range units {
-		push(u)
+	eng.stats.Functions = len(eng.prog.units)
+	eng.resolve()
+	eng.order.build(eng.prog)
+	for _, u := range eng.prog.units {
+		eng.order.push(u)
+	}
+	for eng.ctx.Err() == nil {
+		batch := eng.order.next()
+		if batch == nil {
+			break
+		}
+		ready := batch[:0]
+		for _, u := range batch {
+			if u.runs >= maxRunsPerUnit {
+				eng.stats.NotSettled++
+				continue
+			}
+			u.runs++
+			ready = append(ready, u)
+		}
+		eng.stats.Analyses += len(ready)
+		outcomes := make([]outcome, len(ready))
+		parallel(eng.workers, len(ready), func(i int) {
+			if eng.ctx.Err() == nil {
+				outcomes[i] = newAnalysis(eng, ready[i]).run()
+			}
+		})
+		if eng.ctx.Err() != nil {
+			return
+		}
+		// Readers first: a unit of the batch may add to what another one
+		// has just read.
+		for i, u := range ready {
+			if outcomes[i].readsStore {
+				eng.storeReaders[u] = struct{}{}
+			}
+			if outcomes[i].readsGlobal {
+				eng.globalReaders[u] = struct{}{}
+			}
+		}
+		for i, u := range ready {
+			eng.merge(u, &outcomes[i])
+		}
+	}
+	for _, u := range eng.prog.units {
+		if u.base == nil {
+			eng.stats.SummaryHits += u.calls
+		}
+		if u.notSolved {
+			eng.stats.NotSolved++
+		}
+	}
+}
+
+// parallel runs a function for every index below n, on some goroutines.
+func parallel(workers, n int, do func(i int)) {
+	workers = min(workers, n)
+	if workers <= 1 {
+		for i := range n {
+			do(i)
+		}
+		return
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				do(i)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// merge adds what an analysis of a unit found to what is known, and queues
+// the units that it may change something for.
+func (eng *Engine) merge(u *unit, a *outcome) {
+	push := eng.order.push
+	u.findings, u.calls, u.notSolved = a.found, a.calls, a.notSolved
+
+	changed := !a.sum.equal(u.sum)
+	u.sum = a.sum
+	if u.base != nil {
+		// What a variant hands to other code, the function analyzed for
+		// any argument hands over too. Only its summary counts.
+		if changed {
+			for _, d := range u.dependents {
+				push(d)
+			}
+		}
+		return
 	}
 
-	for len(eng.queue) > 0 && eng.ctx.Err() == nil {
-		u := eng.queue[0]
-		eng.queue = eng.queue[1:]
-		eng.queued[u.id] = false
-		if u.runs >= maxRunsPerUnit {
-			eng.stats.NotSettled++
-			continue
+	// Closures created here start from what they capture, and files
+	// included here from the variables in scope.
+	for index, captured := range a.closures {
+		if target := eng.prog.byFile[u.file][index]; target != nil {
+			a.entries[target], _ = joinStates(a.entries[target], captured)
 		}
-		u.runs++
-		eng.stats.Analyses++
+	}
+	for _, target := range sortedUnits(keysOf(a.entries)) {
+		if merged, grew := joinStates(target.captured, a.entries[target]); grew {
+			target.captured = merged
+			push(target)
+		}
+	}
 
-		a := newAnalysis(eng, u)
-		a.run()
-		u.findings = a.found
+	// What this unit keeps for later requests reaches every unit that
+	// reads the store.
+	more := false
+	for _, name := range sortedKeys(a.kept) {
+		if eng.stored[name] == nil {
+			eng.stored[name] = &kept{}
+		}
+		if eng.stored[name].merge(a.kept[name]) {
+			more = true
+		}
+	}
+	if more {
+		for _, reader := range sortedUnits(eng.storeReaders) {
+			push(reader)
+		}
+	}
 
-		if u.base != nil {
-			// What a variant hands to other code, the function analyzed
-			// for any argument hands over too. Only its summary counts.
-			changed := !a.sum.equal(u.sum)
-			u.sum = a.sum
-			if changed {
-				for _, d := range sortedUnits(u.dependents) {
-					push(d)
-				}
-			}
-			continue
+	if u.fn.Kind == ir.FuncMain {
+		if merged, grew := joinStates(u.exit, a.exit); grew {
+			u.exit, changed = merged, true
 		}
-
-		// Closures created here start from what they capture, and files
-		// included here from the variables in scope.
-		for index, captured := range a.closures {
-			if target := eng.prog.byFile[u.file][index]; target != nil {
-				a.entries[target], _ = joinStates(a.entries[target], captured)
-			}
-		}
-		for _, target := range sortedUnits(keysOf(a.entries)) {
-			if merged, grew := joinStates(target.captured, a.entries[target]); grew {
-				target.captured = merged
-				push(target)
-			}
-		}
-
-		// What this unit keeps for later requests reaches every unit that
-		// reads the store.
-		more := false
-		for _, name := range sortedKeys(a.kept) {
-			if eng.stored[name] == nil {
-				eng.stored[name] = &kept{}
-			}
-			if eng.stored[name].merge(a.kept[name]) {
-				more = true
-			}
-		}
-		if more {
-			for _, reader := range sortedUnits(eng.storeReaders) {
+		if merged, grew := joinStates(eng.globals, own(a.exit)); grew {
+			eng.globals = merged
+			for _, reader := range sortedUnits(eng.globalReaders) {
 				push(reader)
 			}
 		}
-
-		changed := !a.sum.equal(u.sum)
-		u.sum = a.sum
-		if u.fn.Kind == ir.FuncMain {
-			if merged, grew := joinStates(u.exit, a.exit); grew {
-				u.exit, changed = merged, true
-			}
-			if merged, grew := joinStates(eng.globals, own(a.exit)); grew {
-				eng.globals = merged
-				for _, reader := range sortedUnits(eng.globalReaders) {
-					push(reader)
-				}
-			}
-		}
-		if changed {
-			for _, d := range sortedUnits(u.dependents) {
-				push(d)
-			}
+	}
+	if changed {
+		for _, d := range u.dependents {
+			push(d)
 		}
 	}
 }

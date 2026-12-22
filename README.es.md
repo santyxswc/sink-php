@@ -192,7 +192,7 @@ Las decisiones que dan forma al análisis:
 
 ## Resultados
 
-Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en 5 a 10 segundos, según lo que más esté haciendo la máquina, con unos 860 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
+Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en unos 1,4 segundos con unos 790 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
 
 Psalm 7.44.0 y Semgrep Community Edition 1.190.0 se ejecutaron sobre el mismo commit de DVWA y se puntuaron contra una misma lista de 65 ubicaciones vulnerables, leídas a mano. Precisión y cobertura (recall): sink-php 84,9% y 95,4%, Psalm 53,2% y 38,5%, Semgrep CE 71,4% y 30,8%. Ni Psalm ni Semgrep CE reportan una ubicación de la lista que sink-php no encuentre; las tres que sink-php no encuentra son XSS de DOM, que ninguna de las herramientas reporta. Un escaneo de DVWA tarda 0,08 s con sink-php, 2,1 s con Semgrep CE y 8,6 s con Psalm (mediana de tres ejecuciones). DVWA es además el objetivo contra el que sink-php se fue mejorando, versión tras versión, así que su recall ahí es una cota superior; las otras dos herramientas corrieron con su configuración por defecto. El benchmark se ejecuta con un solo comando, `bench/run.sh`; las tablas y su lectura están en [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 

@@ -40,6 +40,15 @@ type analysis struct {
 	input  Kinds // what an input of the function starts with: every kind, escaped or not (see quote.go)
 	copied int   // entries of the states copied so far, at joins and at the first write of a block
 
+	// props are the properties of $this that have a label, in the order
+	// they were met (see object.go).
+	props      []string
+	propLabels map[string]int
+
+	calls       int // calls to functions of the program
+	readsStore  bool
+	readsGlobal bool
+
 	varTypes  map[string]string // class of the variables that only ever hold one class
 	tempTypes map[int]string    // class of the temporaries assigned by "new"
 	varFuncs  map[string]int    // closure held by the variables that only ever hold one, by index in file.Functions
@@ -97,11 +106,8 @@ func newAnalysis(eng *Engine, u *unit) *analysis {
 
 // run solves the dataflow problem, then walks the function once more with
 // the final states to report sinks and build the summary.
-func (a *analysis) run() {
+func (a *analysis) run() outcome {
 	in, reached, err := dataflow.Solve[state](a.fn, a)
-	if err != nil {
-		a.eng.stats.NotSolved++
-	}
 	a.report = true
 	for i, blk := range a.fn.Blocks {
 		if !reached[i] {
@@ -137,6 +143,10 @@ func (a *analysis) run() {
 	}
 	for i := range a.sum.paramSinks {
 		a.sum.paramSinks[i] = sortSinks(a.sum.paramSinks[i])
+	}
+	return outcome{
+		sum: a.sum, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, kept: a.kept,
+		calls: a.calls, notSolved: err != nil, readsStore: a.readsStore, readsGlobal: a.readsGlobal,
 	}
 }
 
@@ -492,7 +502,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 	c := a.cellOf(e, p)
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		// Another request may have filled the store.
-		a.eng.storeReaders[a.u] = struct{}{}
+		a.readsStore = true
 		name, _ := fieldPath(p.Path)
 		known := name != ""
 		what := "`" + shown(p) + "`"
@@ -694,7 +704,7 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		// The variable is the one of the global scope: it holds whatever
 		// some script left there.
 		if in.Dst != nil {
-			a.eng.globalReaders[a.u] = struct{}{}
+			a.readsGlobal = true
 			e.set(a.key(*in.Dst), a.eng.globals[a.key(*in.Dst)])
 		}
 
@@ -923,7 +933,7 @@ func (a *analysis) terminator(e *env, t *ir.Terminator) {
 // returns records a returned or yielded value in the summary.
 func (a *analysis) returns(f fact) {
 	for _, it := range f {
-		prop, own := a.eng.propertyOf(it.label)
+		prop, own := a.propertyOf(it.label)
 		switch {
 		case own:
 			a.sum.object.toReturn[prop] |= it.kinds
@@ -1115,7 +1125,7 @@ func (a *analysis) hit(span ir.Span, f fact, kind Kinds, desc string) {
 	last := domain.TraceStep{Location: loc, Message: "reaches " + desc}
 	for _, it := range f {
 		if how := it.kinds & planes(kind); how != 0 {
-			a.reach(it, sinkReach{kind: kind, how: how, loc: loc, desc: desc, steps: append(traceOf(it.why), last)})
+			a.reach(it, sinkReach{kind: kind, how: how, loc: loc, desc: desc, route: &route{why: it.why, step: last}})
 		}
 	}
 }
@@ -1124,7 +1134,7 @@ func (a *analysis) hit(span ir.Span, f fact, kind Kinds, desc string) {
 // real taint, an entry in the summary when it stands for an input of the
 // function.
 func (a *analysis) reach(it item, r sinkReach) {
-	prop, own := a.eng.propertyOf(it.label)
+	prop, own := a.propertyOf(it.label)
 	switch {
 	case own:
 		a.sum.object.sinks[prop] = addSink(a.sum.object.sinks[prop], r)
@@ -1144,7 +1154,7 @@ func (a *analysis) reach(it item, r sinkReach) {
 		// $_GET['a'] and $_GET['b'] on one line are one finding; $_GET
 		// and $_POST are two.
 		root, _, _ := strings.Cut(from, "[")
-		a.found = append(a.found, finding{rule: rule, loc: r.loc, msg: msg, from: root, trace: unlooped(r.steps)})
+		a.found = append(a.found, finding{rule: rule, loc: r.loc, msg: msg, from: root, trace: unlooped(r.route.steps())})
 	case it.label-labelParam < len(a.sum.paramSinks):
 		i := it.label - labelParam
 		a.sum.paramSinks[i] = addSink(a.sum.paramSinks[i], r)
@@ -1178,14 +1188,12 @@ func (a *analysis) through(span ir.Span, f fact, sinks []sinkReach, desc string,
 			if how.live() != 0 {
 				*reached |= r.kind
 			}
-			steps := append(traceOf(it.why), pass)
-			steps = append(steps, r.steps...)
-			if len(steps) > maxTraceSteps {
-				// Keep both ends: where the data came from and the sink.
-				half := maxTraceSteps / 2
-				steps = append(steps[:half:half], steps[len(steps)-half:]...)
+			next := r.route
+			if next.calls >= maxTraceSteps {
+				next = next.next // a recursion: the middle of the way is not shown
 			}
-			a.reach(it, sinkReach{kind: r.kind, how: how, loc: r.loc, desc: r.desc, steps: steps})
+			a.reach(it, sinkReach{kind: r.kind, how: how, loc: r.loc, desc: r.desc,
+				route: &route{why: it.why, step: pass, next: next, calls: next.calls + 1}})
 		}
 	}
 }
@@ -1237,35 +1245,23 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		recv      fact
 		recvValue ir.Value
 		class     string // of the receiver, when certain
-		k         = matchKey{MatchFunction, normName(c.Name)}
+		k         matchKey
 		desc      = c.Name + "()"
-		targets   []*unit
+		targets   = a.u.callees[in]
 	)
+	k, class = a.callee(c)
 	switch c.Kind {
-	case ir.CallFunction:
-		if c.NSName != "" {
-			targets = a.eng.prog.function(normName(c.NSName), a.u.file)
-		}
-		if len(targets) == 0 {
-			targets = a.eng.prog.function(k.name, a.u.file)
-		}
 	case ir.CallMethod:
 		recvValue = c.Receiver
 		recv = a.read(e, c.Receiver, in.Span)
-		class = a.typeOf(c.Receiver)
-		k = matchKey{MatchMethod, strings.ToLower(c.Name)}
 		desc = "->" + c.Name + "()"
 	case ir.CallStatic:
-		class = a.known(normName(c.Class))
-		k = matchKey{MatchMethod, strings.ToLower(c.Name)}
 		desc = c.Class + "::" + c.Name + "()"
 		if c.Relative != "" && a.hasThis() { // parent::method() runs on $this
 			recvValue = ir.Var("this")
 			recv = a.read(e, recvValue, in.Span)
 		}
 	case ir.CallNew:
-		class = a.known(normName(c.Class))
-		k = matchKey{MatchMethod, "__construct"}
 		desc = "new " + c.Class + "()"
 	}
 
@@ -1278,31 +1274,13 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		f := join(a.readAll(e, in.Args, in.Span), recv)
 		a.setDst(e, in, f.step(a.path, in.Span, "returned by `"+desc+"`"))
 	}
-	if c.Kind == ir.CallDynamic {
-		// $f(...) where $f holds one closure of this function is a call
-		// to that closure.
-		if t := a.closureOf(c.Callee); t != nil {
-			targets, desc = []*unit{t}, c.Callee.String()+"()"
-		}
+	if c.Kind == ir.CallDynamic && len(targets) > 0 {
+		desc = c.Callee.String() + "()"
 	}
 	if len(targets) == 0 && (c.Kind == ir.CallDynamic || (k.name == "" && c.Kind != ir.CallNew)) {
 		desc = "the call"
 		unknown()
 		return
-	}
-
-	if c.Kind != ir.CallFunction {
-		switch {
-		case class != "":
-			targets = a.eng.prog.findMethod(class, k.name)
-		case c.Kind == ir.CallMethod && !strings.HasPrefix(k.name, "__"):
-			// The type of the object is not known. If only a few classes
-			// of the program have a method with this name, it is likely
-			// one of them.
-			if candidates := a.eng.prog.methods[k.name]; len(candidates) <= maxCandidates {
-				targets = candidates
-			}
-		}
 	}
 
 	var result fact
@@ -1362,13 +1340,8 @@ func (a *analysis) setObject(e *env, in *ir.Instr, c cell) {
 // and returns the taint of the value of the call. For a constructor it
 // returns the object instead.
 func (a *analysis) apply(e *env, in *ir.Instr, t *unit, args []fact, recv fact, recvValue ir.Value, class, desc string, foreign bool, reached *Kinds) (out fact, object cell) {
-	t = a.variant(t, in)
-	if t.dependents == nil {
-		t.dependents = map[*unit]struct{}{}
-	}
-	t.dependents[a.u] = struct{}{}
 	if a.report {
-		a.eng.stats.SummaryHits++
+		a.calls++
 	}
 
 	s, c := t.sum, in.Call

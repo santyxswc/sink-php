@@ -257,23 +257,39 @@ const (
 	anyKey     = "[\x02" // the keys of an array that are only known at run time
 )
 
+// maxDepth is how many steps of a path the analysis tells apart:
+// $this->page->options['title'] has three. What is deeper adds to the last.
+const maxDepth = 3
+
+// depth returns how many steps the name of a field has.
+func depth(name string) int { return strings.Count(name, nested) + 1 }
+
 // outer returns the field a nested one is in, and whether it is nested.
 func outer(name string) (string, bool) {
-	base, _, ok := strings.Cut(name, nested)
-	return base, ok
+	i := strings.LastIndex(name, nested)
+	if i < 0 {
+		return name, false
+	}
+	return name[:i], true
 }
 
 // split returns what comes before the last part of a field name, and that
 // part.
 func split(name string) (prefix, last string) {
-	i := strings.Index(name, nested)
+	i := strings.LastIndex(name, nested)
 	return name[:i+1], name[i+1:]
+}
+
+// top returns the first part of a field name.
+func top(name string) string {
+	first, _, _ := strings.Cut(name, nested)
+	return first
 }
 
 // cell is the taint of one variable: of the value as a whole, and of the
 // fields that were written one by one, such as $a['id'] or $o->name. The
-// analysis tells apart two levels of them; deeper paths fold into the last
-// field told apart. The taint of the whole value is also that of every
+// analysis tells apart maxDepth levels of them; deeper paths fold into the
+// last field told apart. The taint of the whole value is also that of every
 // field and every key that has no entry. Cells are immutable.
 type cell struct {
 	whole  fact
@@ -305,41 +321,60 @@ func (c cell) entry(name string) *fieldFact {
 // field returns the taint a read of one field finds in the fields, and
 // whether that is all of it: when it is not, the taint of the whole value
 // counts too.
-func (c cell) field(name string) (out fact, all bool) {
-	if len(c.fields) == 0 {
-		return nil, false
-	}
-	base, isNested := outer(name)
-	prefix, last := split(name)
-	if ff := c.entry(name); ff != nil && ff.own {
-		all = true
-	} else if isNested {
-		if ff := c.entry(base); ff != nil && ff.own {
-			all = true
-		}
-	}
-	exact := all && c.entry(name) != nil && c.entry(name).own
+func (c cell) field(name string) (out fact, all bool) { return c.look(name, true) }
+
+// look is field; inside says whether the fields nested in the one read
+// count.
+func (c cell) look(name string, inside bool) (out fact, all bool) {
+	// The innermost value on the path that was written apart from the one
+	// it is in holds everything below it: the writes that may have changed
+	// it were added to it.
+	apart := ""
 	for _, ff := range c.fields {
-		switch {
-		case within(ff.name, name):
-		case exact:
-			continue
-		case isNested && ff.name == base:
-		case last == anyKey || !strings.HasPrefix(ff.name, prefix):
-			continue
-		case last == anyElement:
-			// Any element, or any property of an object that is
-			// iterated over.
-			if inside := ff.name[len(prefix):]; inside == anyKey || prefix == "" && ff.name == anyKey {
-				continue
-			}
-		case last[0] == '[' && ff.name == prefix+anyElement:
-		default:
+		if ff.own && len(ff.name) > len(apart) && within(name, ff.name) {
+			apart = ff.name
+		}
+	}
+	for _, ff := range c.fields {
+		if apart != "" && !within(ff.name, apart) {
 			continue
 		}
-		out = join(out, ff.f)
+		if related, deeper := overlaps(ff.name, name); related && (inside || !deeper) {
+			out = join(out, ff.f)
+		}
 	}
-	return out, all
+	return out, apart != ""
+}
+
+// overlaps reports whether a read of one field may see what another holds:
+// the same one, one it is in, or one inside it, which deeper tells. An
+// element under a key that is not known may be any element.
+func overlaps(held, read string) (related, deeper bool) {
+	switch {
+	case within(held, read):
+		return true, len(held) > len(read)
+	case within(read, held):
+		return true, false
+	case !strings.Contains(held, anyElement) && !strings.Contains(read, anyElement):
+		return false, false
+	}
+	for {
+		h, moreHeld, heldGoesOn := strings.Cut(held, nested)
+		r, moreRead, readGoesOn := strings.Cut(read, nested)
+		switch {
+		case h == r:
+		case h == anyKey || r == anyKey:
+			return false, false
+		case r == anyElement: // or any property of an object that is iterated over
+		case h == anyElement && r[0] == '[':
+		default:
+			return false, false
+		}
+		if !heldGoesOn || !readGoesOn {
+			return true, heldGoesOn
+		}
+		held, read = moreHeld, moreRead
+	}
 }
 
 // value returns the taint of a read of one field.
@@ -359,15 +394,25 @@ func within(name, field string) bool {
 // reaches reports whether a write that may or may not change one field, or a
 // field inside it, may change another.
 func reaches(written, field string) bool {
-	if within(field, written) {
-		return true
+	guessed := false
+	for {
+		w, moreWritten, writtenGoesOn := strings.Cut(written, nested)
+		f, moreField, fieldGoesOn := strings.Cut(field, nested)
+		if w != f && (w != anyElement || f[0] != '[' || f == anyKey) {
+			return false
+		}
+		guessed = guessed || w != f
+		if !writtenGoesOn {
+			return true
+		}
+		if !fieldGoesOn {
+			// The write is inside the field. Along the very same path
+			// it leaves an entry there; through a key that is not
+			// known the entry is elsewhere.
+			return guessed
+		}
+		written, field = moreWritten, moreField
 	}
-	prefix, last := split(written)
-	if last != anyElement || !strings.HasPrefix(field, prefix+"[") {
-		return false
-	}
-	first, _ := outer(field[len(prefix):])
-	return first != anyKey
 }
 
 // renamed returns the fields under other names, the ones that get the same
@@ -390,12 +435,14 @@ func renamed(fields []fieldFact, rename func(string) string) []fieldFact {
 	return out
 }
 
-// folded returns the fields with the nested ones joined into the field they
-// are in.
-func folded(fields []fieldFact) []fieldFact {
+// folded returns the fields with the ones deeper than a number of steps
+// joined into the field they are in.
+func folded(fields []fieldFact, steps int) []fieldFact {
 	return renamed(fields, func(name string) string {
-		base, _ := outer(name)
-		return base
+		for depth(name) > steps {
+			name, _ = outer(name)
+		}
+		return name
 	})
 }
 
@@ -413,19 +460,18 @@ func bounded(c cell) cell {
 	if len(c.fields) <= maxFields {
 		return c
 	}
-	for _, fold := range []func([]fieldFact) []fieldFact{
-		func(fields []fieldFact) []fieldFact {
-			return renamed(fields, func(name string) string {
-				if _, isNested := outer(name); isNested {
-					return unknownKey(name)
-				}
-				return name
-			})
-		},
-		folded,
-		func(fields []fieldFact) []fieldFact { return renamed(fields, unknownKey) },
-	} {
-		if c.fields = fold(c.fields); len(c.fields) <= maxFields {
+	for steps := maxDepth; steps > 0; steps-- {
+		c.fields = folded(c.fields, steps)
+		if len(c.fields) <= maxFields {
+			return c
+		}
+		c.fields = renamed(c.fields, func(name string) string {
+			if depth(name) == steps {
+				return unknownKey(name)
+			}
+			return name
+		})
+		if len(c.fields) <= maxFields {
 			return c
 		}
 	}
@@ -502,9 +548,31 @@ func (c cell) mapFacts(fn func(fact) fact) cell {
 	return out
 }
 
+// includes reports whether a cell plainly holds all that another does: the
+// same fields with at least the same taint. Most joins are of two copies of
+// one cell.
+func (c cell) includes(o cell) bool {
+	if len(c.fields) != len(o.fields) || !covers(c.whole, o.whole) {
+		return false
+	}
+	if len(c.fields) == 0 || &c.fields[0] == &o.fields[0] {
+		return true
+	}
+	for i := range c.fields {
+		x, y := &c.fields[i], &o.fields[i]
+		if x.own != y.own || x.name != y.name || !covers(x.f, y.f) {
+			return false
+		}
+	}
+	return true
+}
+
 // joinCells merges b into a and reports whether anything grew: whether some
 // part of the value reads as more than it did in a.
 func joinCells(a, b cell) (cell, bool) {
+	if a.includes(b) {
+		return a, false
+	}
 	whole, grew := union(a.whole, b.whole)
 	if len(a.fields) == 0 && len(b.fields) == 0 {
 		return cell{whole: whole}, grew
@@ -534,10 +602,11 @@ func joinCells(a, b cell) (cell, bool) {
 			// The field stays apart from the whole value only if it is so
 			// on both sides. Otherwise it reads the whole value as before,
 			// instead of keeping a copy of its taint.
-			_, allBefore := a.field(name)
-			_, allMore := b.field(name)
+			// The fields inside it have entries of their own.
+			f, allBefore := a.look(name, false)
+			g, allMore := b.look(name, false)
 			if (allBefore || len(a.whole) == 0) && (allMore || len(b.whole) == 0) {
-				fields = append(fields, fieldFact{name: name, f: join(before, more), own: true})
+				fields = append(fields, fieldFact{name: name, f: join(f, g), own: true})
 				continue
 			}
 		}

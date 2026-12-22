@@ -445,7 +445,7 @@ A fact tells at most 8 origins apart per label. Taint from a further origin is a
 
 Joining two facts unites the kinds of items with the same label and origin and keeps the provenance of the item that was there first.
 
-**Cells and fields.** A `cell` is the taint of one variable: a `whole` fact for the value as a whole, and a list of fields written one by one. The analysis tells apart two levels of fields.
+**Cells and fields.** A `cell` is the taint of one variable: a `whole` fact for the value as a whole, and a list of fields written one by one. The analysis tells apart three levels of fields, so `$this->page->options['title']` has a field of its own.
 
 | Accessor | Treated as |
 | --- | --- |
@@ -455,16 +455,16 @@ Joining two facts unites the kinds of items with the same label and origin and k
 | `$a[$k]`, `$a[]` | the element under a key that is not known |
 | the keys of `$a`, as `foreach` and `array_keys()` read them | the field of the keys not known |
 | `$o->$p` | no field: the whole value |
-| `$this->db->name`, `$rows[0]['id']`, `$_SESSION['user']->name` | the second step nested in the field of the first |
+| `$this->db->name`, `$rows[0]['id']`, `$_SESSION['user']->name` | the second step nested in the field of the first, and a third in it |
 | any deeper path | the last field above that the path goes through: what is deeper adds to it |
 
 Reading a field returns the whole fact joined with the fact of that field, so taint that belongs to the array as a whole is seen through every key. Reading with a computed key returns the taint of every element, and reading an element with a fixed key includes what was written under computed ones. Neither includes the keys: after `$d['a'] = $_GET['a']`, `foreach ($d as $k => $v)` gives a tainted `$v` and a clean `$k`; after `$d[$_GET['k']] = 1` it is the other way round. The keys written in the code are constants, so only computed ones are kept.
 
-Writing to a field replaces it, unless its name is not known or the path is deeper than two levels, in which case it adds. A field written after the value it is in is marked as its own: after `$row = $_POST; $row['id'] = 1;` the element `id` is clean although the whole is not. Where two paths join, the mark stays only if the field stands apart on both. Writing to the whole variable replaces the cell.
+Writing to a field replaces it, unless its name is not known or the path is deeper than three levels, in which case it adds. A write through a key that is not known, as in `$rows[$i]['name'] = $v`, reaches the field `name` of every element, and `$rows[0]['name']` reads it. A field written after the value it is in is marked as its own: after `$row = $_POST; $row['id'] = 1;` the element `id` is clean although the whole is not. Where two paths join, the mark stays only if the field stands apart on both. Writing to the whole variable replaces the cell.
 
 Assigning an object to a field, or a field that holds an object to a variable, keeps its properties apart; the stores that outlive a request keep them too. Reading a field that holds an object, as one value, returns the taint of all its properties.
 
-A cell tracks at most 24 fields. Past that bound they fold, in this order, until they fit: nested elements into the nested element whose key is not known, nested fields into the field they are in, elements into the element whose key is not known, and everything into the whole fact.
+A cell tracks at most 24 fields. Past that bound they fold from the deepest level up until they fit: the elements of a level into the element whose key is not known, then the level into the one it is in, and at last everything into the whole fact.
 
 **State.** A `state` maps a variable to its cell. Only tainted variables have an entry. Keys are `$name` for variables, `t<N>` and `m<N>` for temporaries and merge locals, `c:class::name` for static properties, and `*` for the wildcard entry ([Transfer functions](#transfer-functions)). Keys that start with `g:` are not taint: they are validation guards, and a state joins them by a different rule ([Validation guards](#validation-guards)).
 
@@ -1112,7 +1112,7 @@ A write under a computed key only adds to an array, so the loop is recognized by
 
 **Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`). `(array) $x` keeps the elements and the keys of an array apart.
 
-A guess is weak for the methods that the database classes of PHP have too, such as `fetch()`: `$rows->fetch()` is more likely a read of a result than the one method `fetch()` of the program. For those names (`driverMethods` in `internal/taint/object.go`) the taint of the object as a whole, which is where the rows of a query are, does not reach the sinks of the guessed method. A property that was stored by name still does.
+A guess is weak for the methods that the database classes of PHP have too, such as `fetch()`: `$rows->fetch()` is more likely a read of a result than the one method `fetch()` of the program. For those names (`driverMethods` in `internal/taint/object.go`) the taint of the object as a whole, which is where the rows of a query are, does not reach the sinks of the guessed method. A property that was stored by name still does. For the same reason such a guess does not move the taint of the rows into the properties of the object.
 
 When the callee was guessed, a sink that a summary already reported for the call is not reported again through the model entry of the same kind. A wrapper such as `Db::query($sql)` that calls `$this->pdo->query($sql)` is reported once, at the inner call:
 

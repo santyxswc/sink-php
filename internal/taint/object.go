@@ -80,13 +80,13 @@ func (p *program) magic(field string) string {
 // return what another property holds.
 func (a *analysis) hides(prop string) bool {
 	class := normName(a.fn.Class)
-	first, _ := outer(prop)
+	first := top(prop)
 	return a.eng.prog.opaque(class) && !a.eng.prog.declares(class, strings.TrimPrefix(first, "->"))
 }
 
 // fieldPath returns the name of the field an access path ends in, as cells
-// know it: the first step, and the second. The name is empty when the first
-// step is a property whose name is not known. exact is false when the path
+// know it: its first maxDepth steps. The name is empty when the first step is
+// a property whose name is not known. exact is false when the path
 // goes deeper than the name, or through a key that is not known.
 func fieldPath(path []ir.Accessor) (name string, exact bool) {
 	if len(path) == 0 {
@@ -96,12 +96,12 @@ func fieldPath(path []ir.Accessor) (name string, exact bool) {
 	if name == "" {
 		return "", false
 	}
-	if len(path) > 1 {
-		inner, fixed := fieldName(path[1])
-		if inner == "" {
+	for i, acc := range path[1:] {
+		inner, fixed := fieldName(acc)
+		if inner == "" || i+2 > maxDepth {
 			return name, false
 		}
-		return name + nested + inner, exact && fixed && len(path) == 2
+		name, exact = name+nested+inner, exact && fixed
 	}
 	return name, exact
 }
@@ -193,34 +193,29 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 	if a.source(dst) != nil || a.source(src) != nil {
 		return false
 	}
-	if len(src.Path) == 0 && len(dst.Path) == 1 {
+	if len(src.Path) == 0 && len(dst.Path) > 0 {
 		return a.putObject(e, dst, a.cellOf(e, src).mapFacts(func(f fact) fact { return a.guarded(e, src, f) }), span)
 	}
-	if len(src.Path) != 1 || len(dst.Path) != 0 || a.objectSource(src) != 0 {
+	if len(src.Path) == 0 || len(src.Path) >= maxDepth || len(dst.Path) != 0 || a.objectSource(src) != 0 {
 		return false
 	}
-	base, _ := fieldPath(src.Path)
-	if base == "" || base == anyElement {
+	base, exact := fieldPath(src.Path)
+	if !exact {
 		return false
 	}
 	props := map[string]bool{}
 	note := func(name string) {
-		if in, ok := outer(name); ok && in == base {
-			props[name[len(base)+len(nested):]] = true
+		if related, deeper := overlaps(name, base); related && deeper {
+			props[strings.Join(strings.Split(name, nested)[len(src.Path):], nested)] = true
 		}
 	}
 	c := a.cellOf(e, src)
 	for _, ff := range c.fields {
 		note(ff.name)
 	}
-	whole := a.narrow(src, base, c.whole)
-	if ff := c.entry(base); ff != nil && ff.own {
-		whole = ff.f
-	} else if ff != nil {
-		whole = join(whole, ff.f)
-	}
-	if ff := c.entry(anyElement); ff != nil && base[0] == '[' {
-		whole = join(whole, ff.f)
+	whole, all := c.look(base, false)
+	if !all {
+		whole = join(a.narrow(src, base, c.whole), whole)
 	}
 	if store := a.eng.stored[src.Name]; store != nil && src.Root == ir.RootVar && a.eng.stores[src.Name] {
 		for name := range store.fields {
@@ -228,6 +223,9 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 		}
 		a.readsStore = true
 		kept := join(store.whole, store.fields[base])
+		for in, ok := outer(base); ok; in, ok = outer(in) {
+			kept = join(kept, store.fields[in])
+		}
 		whole = join(whole, kept.step(a.path, span, "read back from `"+shown(src)+"`, where an earlier request kept it"))
 	}
 	if len(props) == 0 {
@@ -255,12 +253,12 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 // apart. It reports false when the value has no properties to tell apart or
 // the field is not known, and has then done nothing.
 func (a *analysis) putObject(e *env, dst ir.Place, c cell, span ir.Span) bool {
-	if name, exact := fieldPath(dst.Path); name == "" || !exact || len(dst.Path) != 1 || a.source(dst) != nil {
+	if name, exact := fieldPath(dst.Path); name == "" || !exact || len(dst.Path) >= maxDepth || a.source(dst) != nil {
 		return false
 	}
 	rest := cell{whole: c.whole}
 	var props []fieldFact
-	for _, ff := range folded(c.fields) {
+	for _, ff := range folded(c.fields, maxDepth-len(dst.Path)) {
 		if len(ff.f) > 0 {
 			props = append(props, ff)
 		}

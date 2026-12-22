@@ -304,7 +304,7 @@ type fieldFact struct {
 // are folded: first the ones nested in others, then the elements of an
 // array into the element whose key is not known, then all of them into the
 // taint of the whole value.
-const maxFields = 24
+const maxFields = 64
 
 // nested joins the name of a field and that of a field of the value it
 // holds: $this->db->name is the field "->db" + nested + "->name".

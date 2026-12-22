@@ -43,15 +43,38 @@ func (s *charset) has(text string) bool {
 	return false
 }
 
-// bare reports whether the set has nothing but letters, digits, "_", "-" and
-// ".", which are harmless wherever they are put.
+// bare reports whether the set has nothing but letters, digits, "_", "-", "."
+// and "@", which are harmless wherever they are put.
 func (s *charset) bare() bool {
 	for c := range s {
-		if s[c] && !isBareWord(byte(c)) && c != '-' && c != '.' { // #nosec G115 -- c is below 128
+		if s[c] && !isHarmless(byte(c)) { // #nosec G115 -- c is below 128
 			return false
 		}
 	}
 	return true
+}
+
+// isHarmless reports whether a character cannot change the meaning of a
+// query, a command, a path or a page.
+func isHarmless(c byte) bool { return isBareWord(c) || c == '-' || c == '.' || c == '@' }
+
+// ignoreCase adds the other case of the letters.
+func (s *charset) ignoreCase() {
+	for c := 'a'; c <= 'z'; c++ {
+		both := s[c] || s[c-'a'+'A']
+		s[c], s[c-'a'+'A'] = both, both
+	}
+}
+
+// harmless returns the kinds that a text of these characters cannot have.
+func (a *analysis) harmless(s *charset) Kinds {
+	switch {
+	case s.bare():
+		return a.all
+	case !s.has("<>\"'`="):
+		return a.eng.model.Response
+	}
+	return 0
 }
 
 // addClass adds what an escape such as \w stands for, and reports whether it
@@ -104,10 +127,7 @@ func leftBy(pattern string) (left charset, ok bool) {
 		return left, false
 	}
 	if strings.Contains(flags, "i") {
-		for c := 'a'; c <= 'z'; c++ {
-			both := left[c] || left[c-'a'+'A']
-			left[c], left[c-'a'+'A'] = both, both
-		}
+		left.ignoreCase()
 	}
 	return left, true
 }
@@ -202,11 +222,8 @@ func (a *analysis) replaced(in *ir.Instr, k matchKey, arg Position) (gone, quote
 		return 0, 0
 	}
 	left.addText(with)
-	if left.bare() {
-		return a.all, 0
-	}
-	if !left.has("<>\"'`=") {
-		gone = a.eng.model.Response
+	if gone = a.harmless(&left); gone == a.all {
+		return gone, 0
 	}
 	if !left.has("\"'`\\") {
 		quoted = a.eng.model.Database

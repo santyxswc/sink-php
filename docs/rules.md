@@ -298,7 +298,7 @@ guards:
 | `arg` | yes | The argument that is checked. |
 | `removes` | yes | `all` or a non-empty list of kinds. |
 | `trusted` | no | A non-empty list of other argument positions that must carry no taint from a source for the check to count. `in_array($x, $list)` says nothing when the request chose `$list`. A list held in a parameter or a property is trusted. |
-| `safe-pattern` | no | The argument that holds a regular expression. The check counts only when it is a string literal that matches the whole value and allows nothing but letters, digits, `_`, `-` and `.`. A range in a class must stay within the digits or within one case of the letters. |
+| `safe-pattern` | no | The argument that holds a regular expression. The check counts only when it is a literal text, or one put together from constants, that matches the whole value. When it allows nothing but letters, digits, `_`, `-`, `.` and `@`, the check removes all that `removes` says. When it allows more, but no quote, `<`, `>` or `=`, it removes only the kind of the response. |
 | `when` | no | The check counts only for some values of another argument, as in a sanitizer. |
 
 What a guard teaches the analysis, and what it cannot see, is described in [Validation guards](design.md#validation-guards).  List in `removes` only the kinds the check really excludes: a check that proves a value is a number does not make it safe for a kind that numbers can carry.

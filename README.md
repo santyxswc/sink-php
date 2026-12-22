@@ -205,7 +205,7 @@ sink-php is not sound and does not claim to be. No findings does not mean the co
 - Second-order flows are followed through `$_SESSION` and through database tables whose `INSERT`, `UPDATE` and `SELECT` are written in the code. Prepared statements are followed inside one function. Query builders, ORMs and files are not followed.
 - No DOM XSS or JavaScript analysis.
 - HTML context is not tracked. SQL quoting context is read only where a string is built with `.`, `.=` or interpolation: `sprintf`, `str_replace` and `strtr` are not read, so a value escaped for a quoted string and placed by them is treated as safe. Only single and double quotes count, and SQL comments are not parsed.
-- Validation kept in a helper variable is not understood. Functions of the program that validate are, when they check the parameter itself.
+- Validation is understood when it is a check of PHP or a function of the program that checks the parameter itself, also when the answer is kept in a variable. An answer kept in a property or an array is not followed.
 - Dynamic features are approximated: `$$x`, `eval`, reflection, dynamic calls, and includes without a constant directory.
 - References and aliasing (`&$x`) are not tracked, except for parameters passed by reference and `foreach` by reference.
 - Laravel is the only framework modeled.

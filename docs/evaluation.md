@@ -540,7 +540,7 @@ false positives:
 | A validator of the program gets an array and the name of a key, and ends the request. Fixed afterwards | 8 |
 | A method is found by its name alone, in a class that has nothing to do with it. Fixed afterwards | 5 |
 | An escape function that calls itself for arrays, or encodes each part of a URL. 3 of the 4 fixed afterwards | 4 |
-| A validator of the program that answers true or false | 3 |
+| A validator of the program that answers true or false. Fixed afterwards | 3 |
 | All the superglobals are escaped when the program starts | 3 |
 | Others | 4 |
 

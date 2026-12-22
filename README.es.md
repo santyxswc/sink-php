@@ -205,7 +205,7 @@ sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa qu
 - Los flujos de segundo orden se siguen por `$_SESSION` y por las tablas de la base de datos cuyos `INSERT`, `UPDATE` y `SELECT` están escritos en el código. Las sentencias preparadas se siguen dentro de una función. No se siguen por constructores de consultas, ORM ni archivos.
 - No analiza XSS en el DOM ni JavaScript.
 - No se sigue el contexto HTML. El contexto de comillas en SQL se lee solo donde una cadena se construye con `.`, `.=` o interpolación: `sprintf`, `str_replace` y `strtr` no se leen, así que un valor escapado para una cadena entre comillas y colocado por ellas se trata como seguro. Solo cuentan las comillas simples y dobles, y los comentarios SQL no se interpretan.
-- No entiende la validación guardada en una variable auxiliar. Sí entiende las funciones del programa que validan, cuando comprueban el propio parámetro.
+- Entiende la validación hecha con las comprobaciones de PHP o con una función del programa que compruebe el propio parámetro, también si la respuesta se guarda en una variable. No sigue una respuesta guardada en una propiedad o en un array.
 - Las funciones dinámicas se aproximan: `$$x`, `eval`, reflexión, llamadas dinámicas e includes sin directorio constante.
 - No se siguen referencias ni alias (`&$x`), salvo los parámetros por referencia y el `foreach` por referencia.
 - Laravel es el único framework modelado.

@@ -189,6 +189,7 @@ func (a *analysis) noteCopy(e *env, in *ir.Instr) {
 
 // forget drops what was known of the pairs of a place that is written.
 func (a *analysis) forget(e *env, dst ir.Place) {
+	a.lowerFlags(e, dst)
 	for i := range a.pairs {
 		pr := &a.pairs[i]
 		if idOf(pr.of) != idOf(dst) && idOf(pr.from) != idOf(dst) {

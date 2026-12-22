@@ -23,6 +23,17 @@ type unit struct {
 	index int // position in file.Functions
 	fn    *ir.Function
 
+	// A variant is a function analyzed for some constant arguments: base is
+	// the function for any argument and consts the parameters it fixes (see
+	// variant.go). The function keeps its variants and the parameters that
+	// decide a branch.
+	base     *unit
+	consts   map[string]ir.Const
+	variants map[string]*unit
+	switches []int
+	passed   map[string]bool // parameters the function hands to other calls
+	studied  bool
+
 	sum      *summary
 	findings []finding
 	runs     int
@@ -67,6 +78,7 @@ type program struct {
 
 	ancestors map[string][]string // memo of ancestorsOf
 	opaques   map[string]bool     // memo of opaque
+	fixed     map[string]bool     // properties that an opaque class declares; built by magic
 }
 
 // normName returns a function or class name the way the index stores it.

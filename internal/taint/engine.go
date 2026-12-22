@@ -123,6 +123,11 @@ type Engine struct {
 	model *Model
 	prog  *program
 
+	// queue holds the units to analyze, and queued tells by id which ones
+	// are in it.
+	queue  []*unit
+	queued []bool
+
 	// props are the properties of objects that have a label, in the order
 	// they were met (see object.go).
 	props      []string
@@ -250,23 +255,16 @@ func Analyze(ctx context.Context, model *Model, files []*ir.File) ([]domain.Find
 func (eng *Engine) run() {
 	units := eng.prog.units
 	eng.stats.Functions = len(units)
-	queue := make([]*unit, len(units))
-	copy(queue, units)
-	queued := make([]bool, len(units))
-	for i := range queued {
-		queued[i] = true
-	}
-	push := func(u *unit) {
-		if !queued[u.id] {
-			queued[u.id] = true
-			queue = append(queue, u)
-		}
+	eng.queued = make([]bool, len(units))
+	push := eng.push
+	for _, u := range units {
+		push(u)
 	}
 
-	for len(queue) > 0 && eng.ctx.Err() == nil {
-		u := queue[0]
-		queue = queue[1:]
-		queued[u.id] = false
+	for len(eng.queue) > 0 && eng.ctx.Err() == nil {
+		u := eng.queue[0]
+		eng.queue = eng.queue[1:]
+		eng.queued[u.id] = false
 		if u.runs >= maxRunsPerUnit {
 			eng.stats.NotSettled++
 			continue
@@ -277,6 +275,19 @@ func (eng *Engine) run() {
 		a := newAnalysis(eng, u)
 		a.run()
 		u.findings = a.found
+
+		if u.base != nil {
+			// What a variant hands to other code, the function analyzed
+			// for any argument hands over too. Only its summary counts.
+			changed := !a.sum.equal(u.sum)
+			u.sum = a.sum
+			if changed {
+				for _, d := range sortedUnits(u.dependents) {
+					push(d)
+				}
+			}
+			continue
+		}
 
 		// Closures created here start from what they capture, and files
 		// included here from the variables in scope.

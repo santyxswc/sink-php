@@ -124,7 +124,7 @@ type Engine struct {
 	withMethods map[string]bool // methods that add data to a rendered template
 	classes     map[string]bool // classes the model names
 
-	patterns sync.Map // files matching an include pattern: string to []*ir.File
+	patterns sync.Map // files matching an include pattern: includePattern to []*ir.File
 
 	// globals is what the variables of the global scope may hold when the
 	// top-level code of any file ends. It is what "global $x" reads in a
@@ -261,6 +261,7 @@ func (eng *Engine) run() {
 	eng.resolve()
 	eng.findDeadEnds()
 	eng.order.build(eng.prog)
+	eng.liftSources()
 	for _, u := range eng.prog.units {
 		eng.order.push(u)
 	}

@@ -83,6 +83,7 @@ type analysis struct {
 	written map[string]bool   // top-level code: the variables it assigns
 
 	refine        map[int][]refinement    // what the branch at the end of a block says, by block
+	lifts         map[string]Kinds        // what was done to the request variables here (see lift.go)
 	flags         []flag                  // the variables that keep the answer of a check (see flag.go)
 	flagValues    map[*ir.Instr]flagValue // what the assignments of flags give them
 	pairs         []pair                  // the copies that checks may be about (see copy.go)
@@ -123,6 +124,7 @@ func (a *analysis) run() outcome {
 			continue
 		}
 		e := &env{m: in[i]}
+		a.liftedAt(blk)
 		for j := range blk.Instrs {
 			a.instr(e, &blk.Instrs[j])
 		}
@@ -216,6 +218,7 @@ func (a *analysis) Exhausted() bool { return a.copied > maxStateEntries }
 // Transfer returns the state after a block.
 func (a *analysis) Transfer(block *ir.Block, in state) state {
 	e := &env{m: in}
+	a.liftedAt(block)
 	for i := range block.Instrs {
 		a.instr(e, &block.Instrs[i])
 	}
@@ -645,9 +648,9 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 	}
 	if src := a.source(p); src != nil {
 		what := "`" + shown(p) + "`"
-		return fact{{label: labelSource, from: origin{path: a.path, span: span}, kinds: src.Kinds, why: &Step{
+		return a.lift(p, fact{{label: labelSource, from: origin{path: a.path, span: span}, kinds: src.Kinds, why: &Step{
 			Path: a.path, Span: span, Text: "user input enters through " + what, What: what,
-		}}}
+		}}})
 	}
 	c := a.cellOf(e, p)
 	if text {
@@ -857,6 +860,7 @@ func (a *analysis) setDst(e *env, in *ir.Instr, f fact) {
 
 // instr applies one instruction to the state.
 func (a *analysis) instr(e *env, in *ir.Instr) {
+	defer a.liftedAfter(in)
 	flags := a.flagged(e, in)
 	a.execute(e, in)
 	a.noteCopy(e, in)
@@ -1056,6 +1060,9 @@ func (a *analysis) readKeys(e *env, v ir.Value, span ir.Span) fact {
 		return nil
 	}
 	if a.source(p) != nil {
+		lifts := a.lifts
+		a.lifts = nil // what goes through an array leaves its keys alone
+		defer func() { a.lifts = lifts }()
 		return a.read(e, v, span)
 	}
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
@@ -1694,6 +1701,9 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 			from = recv
 		}
 		gone, quoted := a.replaced(in, k, fl.From)
+		if k.kind == MatchFunction && unescapes[k.name] {
+			from = from.unescape()
+		}
 		from = from.without(fl.Removes | a.filtered(in) | gone).escape(fl.Quoted | quoted)
 		if !keepsColumns(k, in) {
 			from = from.loosen()

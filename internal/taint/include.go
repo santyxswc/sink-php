@@ -10,6 +10,7 @@ package taint
 import (
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -63,7 +64,11 @@ func pathParts(v ir.Value, defs map[int]*ir.Instr, out []pathPart, budget *int) 
 // lib/db.php"; "'pages/' . $page . '.php'" becomes "pages/, one name, .php".
 // A pattern that fixes no directory at all is not followed: it would match
 // every file.
-func (a *analysis) includeTargets(in *ir.Instr) []*unit {
+func (a *analysis) includeTargets(in *ir.Instr) []*unit { return a.mayInclude(in, maxIncludeTargets) }
+
+// mayInclude is includeTargets for a number of files: past it, the answer is
+// none.
+func (a *analysis) mayInclude(in *ir.Instr, limit int) []*unit {
 	var targets []*unit
 	if len(in.Args) == 0 {
 		return nil
@@ -139,18 +144,26 @@ func (a *analysis) includeTargets(in *ir.Instr) []*unit {
 	}
 	// The same expression is written in many files of a program, and each
 	// pattern costs a pass over every path: the answer is kept.
-	matches, seen := a.eng.patterns.Load(pattern.String())
+	asked := includePattern{pattern.String(), limit}
+	matches, seen := a.eng.patterns.Load(asked)
 	if !seen {
-		matches = matchPaths(prog, pattern.String(), ending, inside)
-		a.eng.patterns.Store(pattern.String(), matches)
+		matches = matchPaths(prog, asked, ending, inside)
+		a.eng.patterns.Store(asked, matches)
 	}
 	for _, file := range matches.([]*ir.File) {
 		add(file)
 	}
-	if len(targets) > maxIncludeTargets {
+	if len(targets) > limit {
 		targets = nil
 	}
 	return targets
+}
+
+// includePattern is the pattern of the files that an include may load, and how
+// many of them are wanted at most.
+type includePattern struct {
+	text  string
+	limit int
 }
 
 // matchPaths returns the files whose path matches a pattern, in path
@@ -159,8 +172,8 @@ func (a *analysis) includeTargets(in *ir.Instr) []*unit {
 // ends with and inside the longest constant text in it: a path must end
 // with the one and hold the other, which is cheaper to check than the
 // pattern.
-func matchPaths(prog *program, pattern, ending, inside string) []*ir.File {
-	re, err := regexp.Compile(pattern)
+func matchPaths(prog *program, asked includePattern, ending, inside string) []*ir.File {
+	re, err := regexp.Compile(asked.text)
 	if err != nil {
 		return nil
 	}
@@ -172,7 +185,7 @@ func matchPaths(prog *program, pattern, ending, inside string) []*ir.File {
 		if re.MatchString(p) {
 			// One more than the limit, and one for the including file
 			// itself, which is not a target.
-			if files = append(files, prog.paths[p]); len(files) > maxIncludeTargets+2 {
+			if files = append(files, prog.paths[p]); len(files) > asked.limit+2 {
 				break
 			}
 		}
@@ -218,6 +231,7 @@ func (a *analysis) visible(st state) state {
 // of the statement, so the variables here are its input and the variables
 // it leaves are visible after the statement.
 func (a *analysis) include(e *env, in *ir.Instr) {
+	before := e.m
 	for _, t := range a.u.callees[in] {
 		if a.report {
 			merged, _ := joinStates(a.entries[t], a.handOver(e.m))
@@ -232,7 +246,86 @@ func (a *analysis) include(e *env, in *ir.Instr) {
 			}
 		}
 	}
+	// What was checked before is still checked, unless the file writes it.
+	for key, c := range before {
+		if !isGuardKey(key) || key == responseKey || guardKinds(e.m[key]) == guardKinds(c) {
+			continue
+		}
+		if !slices.ContainsFunc(a.u.callees[in], func(t *unit) bool { return a.eng.prog.assigns(t, key) }) {
+			e.set(key, c)
+		}
+	}
 }
+
+// assigns reports whether the top-level code of a file, or of one that it
+// includes, may write to a variable in the key of a guard.
+func (p *program) assigns(u *unit, key string) bool {
+	u.assigned.Do(func() {
+		u.assignees = map[string]bool{}
+		seen, todo := map[*unit]bool{u: true}, []*unit{u}
+		for len(todo) > 0 {
+			at := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			p.noteAssigned(at.fn, u.assignees)
+			for in, found := range at.callees {
+				for _, t := range found {
+					if in.Op == ir.OpInclude && !seen[t] {
+						seen[t] = true
+						todo = append(todo, t)
+					}
+				}
+			}
+		}
+	})
+	for _, name := range variableName.FindAllString(key, -1) {
+		if u.assignees[name[1:]] {
+			return true
+		}
+	}
+	return u.assignees[anyVariable]
+}
+
+// anyVariable stands for a write to a variable whose name is not known.
+const anyVariable = "*"
+
+// noteAssigned adds the names of the variables that a function writes to, or to
+// a part of.
+func (p *program) noteAssigned(fn *ir.Function, names map[string]bool) {
+	note := func(v ir.Value) {
+		if place, ok := v.(ir.Place); ok && place.Root == ir.RootVar {
+			names[place.Name] = true
+		}
+	}
+	for _, blk := range fn.Blocks {
+		for i := range blk.Instrs {
+			in := &blk.Instrs[i]
+			if in.Dst != nil {
+				note(*in.Dst)
+			}
+			switch {
+			case in.Op == ir.OpVarWrite && in.Name == byNames:
+				for _, place := range namesOf(in) {
+					note(place)
+				}
+			case in.Op == ir.OpVarWrite, in.Op == ir.OpConstruct && in.Name == "eval":
+				names[anyVariable] = true
+			case in.Op == ir.OpAssignRef, in.Op == ir.OpClosure, in.Op == ir.OpOpaque, in.Op == ir.OpConstruct && in.Name == "unset":
+				for _, v := range in.Args {
+					note(v)
+				}
+			case in.Op == ir.OpCall:
+				for j, v := range in.Args {
+					if p.refs.takes(in, j) {
+						note(v)
+					}
+				}
+			}
+		}
+	}
+}
+
+// variableName finds the variables in the key of a guard.
+var variableName = regexp.MustCompile(`\$[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*`)
 
 // handOver returns the state an included file starts from: the variables
 // in scope, with their taint marked as brought in by this code.

@@ -40,9 +40,12 @@ type unit struct {
 
 	// uses are the variables of the top-level code of a file, for the
 	// functions that include it (see kind.go).
-	uses    map[string]bool
-	usesAny bool
-	scope   sync.Once
+	uses      map[string]bool
+	assignees map[string]bool // the variables that the top-level code of a file and of its includes writes (see include.go)
+	assigned  sync.Once
+	lift      *liftedUnit // what is known of the request variables (see lift.go)
+	usesAny   bool
+	scope     sync.Once
 
 	sum      *summary
 	findings []finding

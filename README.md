@@ -192,7 +192,7 @@ The decisions that shape the analysis:
 
 ## Results
 
-Every finding on DVWA was reviewed by hand. Precision, recall and the cause of each miss are published in [docs/evaluation.md](docs/evaluation.md). For performance, the Laravel framework sources (3,217 files, about 590,000 lines) are scanned in about 1.4 seconds using about 790 MB on an 8-core desktop, with 0 findings.
+Every finding on DVWA was reviewed by hand. Precision, recall and the cause of each miss are published in [docs/evaluation.md](docs/evaluation.md). For performance, the Laravel framework sources (3,217 files, about 590,000 lines) are scanned in about 1.6 seconds using about 810 MB on an 8-core desktop, with 0 findings.
 
 Psalm 7.44.0 and Semgrep Community Edition 1.190.0 were run on the same DVWA commit and scored against one list of 65 vulnerable locations, read by hand. Precision and recall: sink-php 84.9% and 95.4%, Psalm 53.2% and 38.5%, Semgrep CE 71.4% and 30.8%. Neither Psalm nor Semgrep CE reports a listed location that sink-php misses; the three that sink-php misses are DOM XSS, which no tool here reports. One scan of DVWA takes 0.08 s with sink-php, 2.1 s with Semgrep CE and 8.6 s with Psalm (median of three runs). DVWA is also the target sink-php was improved against, version after version, so its recall there is an upper bound; the other two tools ran with their defaults. The benchmark runs with one command, `bench/run.sh`; the tables and the reading are in [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 

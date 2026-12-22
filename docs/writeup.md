@@ -2,7 +2,7 @@
 
 **English** | [Español](writeup.es.md)
 
-By Santiago Caicedo, December 2026. Written for sink-php 0.6.0; the comparison table was measured with 0.5.0 and is the same with 0.6.0.
+By Santiago Caicedo, December 2026. Written for sink-php 0.7.0; the comparison table was measured with 0.5.0 and is the same with 0.6.0.
 
 Here is a sign-up form and a list of members:
 
@@ -105,7 +105,7 @@ A clean scan means that no flow of the seven kinds it knows was found. It does n
 ## Try it
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.6.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.7.0
 $ sink-php scan path/to/project
 ```
 

@@ -2,7 +2,7 @@
 
 [English](writeup.md) | **Español**
 
-Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.6.0; la tabla comparativa se midió con la 0.5.0 y es la misma con la 0.6.0.
+Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.7.0; la tabla comparativa se midió con la 0.5.0 y es la misma con la 0.6.0.
 
 Este es un formulario de registro y una lista de miembros:
 
@@ -105,7 +105,7 @@ Un escaneo limpio significa que no se encontró ningún flujo de los siete tipos
 ## Pruébalo
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.6.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.7.0
 $ sink-php scan ruta/al/proyecto
 ```
 

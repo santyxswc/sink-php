@@ -50,6 +50,8 @@ Median of three runs, AMD Ryzen 7 5700G (8 cores, 16 threads), against the publi
 | DVWA | 0.11 s | 0.07 s |
 | Hostile file of 197 KB (see the threat model) | 3.38 s | 0.33 s |
 
+The changes to precision that followed (fields across calls, validators of the program) cost about 18% on the Laravel framework: 1.39 s before them and 1.64 s after, median of five interleaved runs with other programs running.
+
 ### Consequences
 
 * Good, because the analysis of a function runs 1.1 times on average on Laravel.

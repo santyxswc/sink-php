@@ -104,7 +104,11 @@ func (a *analysis) findGuards() {
 		if def < 0 {
 			continue
 		}
-		for _, r := range a.refinements(blk, def, holds) {
+		found := a.refinements(blk, def, holds)
+		if r, ok := a.neither(blk, def, holds); ok {
+			found = append(found, r)
+		}
+		for _, r := range found {
 			if a.refine == nil {
 				a.refine = map[int][]refinement{}
 			}

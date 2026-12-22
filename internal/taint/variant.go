@@ -213,8 +213,8 @@ func (a *analysis) literal(v ir.Value) (known, bool) {
 	case ir.Const:
 		return knownConst(v)
 	case ir.Place:
-		if v.IsTemp() && a.tempArrays[v.ID] {
-			return known{detail: typed, kind: "array"}, true
+		if len(v.Path) == 0 {
+			return ofKind(a.valueKinds[idOf(v)])
 		}
 	}
 	return known{}, false

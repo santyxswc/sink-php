@@ -58,7 +58,7 @@ type analysis struct {
 	tempTypes  map[int]string    // class of the temporaries assigned by "new"
 	varFuncs   map[string]int    // closure held by the variables that only ever hold one, by index in file.Functions
 	tempFuncs  map[int]int       // closure held by the temporaries that create one
-	tempArrays map[int]bool      // the temporaries that hold an array literal
+	valueKinds map[cellID]string // the type of what only ever holds one
 	tempKeys   []string
 	mergeKeys  []string
 

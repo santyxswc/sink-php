@@ -48,12 +48,12 @@ func knownConst(c ir.Const) (known, bool) {
 
 // typeName returns the type of a value, as gettype() names it.
 func (k known) typeName() string {
-	switch {
-	case k.detail == typed:
+	switch k.detail {
+	case typed:
 		return k.kind
-	case k.detail == listed:
+	case listed:
 		return "array"
-	case k.detail == starting || k.detail == among:
+	case starting, among:
 		return "string"
 	}
 	switch k.c.Kind {

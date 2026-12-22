@@ -462,7 +462,18 @@ Reading a field returns the whole fact joined with the fact of that field, so ta
 
 Writing to a field replaces it, unless its name is not known or the path is deeper than three levels, in which case it adds. A write through a key that is not known, as in `$rows[$i]['name'] = $v`, reaches the field `name` of every element, and `$rows[0]['name']` reads it. A field written after the value it is in is marked as its own: after `$row = $_POST; $row['id'] = 1;` the element `id` is clean although the whole is not. Where two paths join, the mark stays only if the field stands apart on both. Writing to the whole variable replaces the cell.
 
-Assigning an object to a field, or a field that holds an object to a variable, keeps its properties apart; the stores that outlive a request keep them too. Reading a field that holds an object, as one value, returns the taint of all its properties.
+Assigning an object to a field, or a field that holds an object to a variable, keeps its properties apart; the stores that outlive a request keep them too. Reading a field that holds an object, as one value, returns the taint of all its properties. The same goes for an array, and for the elements of a list, so the fields of a row survive a trip through `$rows[]` and a loop:
+
+```php
+<?php
+$rows[] = ['id' => 1, 'name' => $_GET['name']];
+foreach ($rows as $row) {
+    echo $row['id'];    // clean
+    echo $row['name'];  // reported
+}
+```
+
+The text of an array is `Array`, so its keys are left out where a value is turned into text: `echo`, `.`, `(string)` and the functions of PHP that work on text, such as `trim()` (`textFunctions` in `internal/taint/transfer.go`). Functions such as `json_encode()` and `print_r()` do print them. Tainted keys of an array four levels deep are not followed when it is stored in another one.
 
 A cell tracks at most 24 fields. Past that bound they fold from the deepest level up until they fit: the elements of a level into the element whose key is not known, then the level into the one it is in, and at last everything into the whole fact.
 
@@ -1144,7 +1155,7 @@ t1[t2] = t4
 | `preg_replace_callback` | A call with the matches. The result has the text and what the callback returns. |
 | `call_user_func`, `call_user_func_array`, `register_shutdown_function` | The call itself. |
 
-The callback may be a name (`'trim'`, `'Text::clean'`), an array (`[$this, 'clean']`), a closure, an arrow function, `clean(...)`, or a variable that is assigned one of those once. With any other value the call stays as it was, and the entries of the rules for that function apply.
+The callback may be a name (`'trim'`, `'Text::clean'`), an array (`[$this, 'clean']`), a closure, an arrow function, `clean(...)`, or a variable that is assigned one of those once. With any other value the call stays as it was, and the entries of the rules for that function apply. A class named in a text without its namespace is taken for the only class of the program with that name, as an alias would make it.
 
 **The type of the response.** The code is `internal/taint/response.go`. What is printed after `header('Content-Type: application/json')` is not run as HTML, so the sinks of the kind `html` are not reported there. The types that count are JSON, plain text, CSV, calendars and contacts, PDF, archives and office files, images that are not SVG, audio, video and fonts. XML and SVG do not count, because a script in them runs.
 

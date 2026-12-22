@@ -8,6 +8,7 @@
 package taint
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/santyxswc/sink-php/internal/ir"
@@ -144,7 +145,7 @@ func (a *analysis) propertyFact(e *env, recv ir.Value, flat fact, prop string, s
 	if a.objectSource(q) != 0 {
 		return flat
 	}
-	return a.guarded(e, p, a.readRaw(e, q, span))
+	return a.guarded(e, p, a.readRaw(e, q, span, false))
 }
 
 // driverMethods are methods that the database classes of PHP have too. When
@@ -199,8 +200,8 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 	if len(src.Path) == 0 || len(src.Path) >= maxDepth || len(dst.Path) != 0 || a.objectSource(src) != 0 {
 		return false
 	}
-	base, exact := fieldPath(src.Path)
-	if !exact {
+	base, _ := fieldPath(src.Path)
+	if base == "" || depth(base) < len(src.Path) {
 		return false
 	}
 	props := map[string]bool{}
@@ -233,7 +234,8 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 	}
 	out := cell{whole: whole}
 	for _, prop := range sortedKeys(props) {
-		if f := a.readRaw(e, property(src, prop), span); !covers(whole, f) {
+		// The keys of an array inside are a field of their own.
+		if f := a.readRaw(e, property(src, prop), span, !strings.HasSuffix(prop, anyKey)); !covers(whole, f) {
 			out = out.withField(prop, f, true)
 		}
 	}
@@ -253,12 +255,18 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 // apart. It reports false when the value has no properties to tell apart or
 // the field is not known, and has then done nothing.
 func (a *analysis) putObject(e *env, dst ir.Place, c cell, span ir.Span) bool {
-	if name, exact := fieldPath(dst.Path); name == "" || !exact || len(dst.Path) >= maxDepth || a.source(dst) != nil {
+	if name, _ := fieldPath(dst.Path); name == "" || depth(name) < len(dst.Path) || len(dst.Path) >= maxDepth || a.source(dst) != nil {
 		return false
 	}
 	rest := cell{whole: c.whole}
 	var props []fieldFact
-	for _, ff := range folded(c.fields, maxDepth-len(dst.Path)) {
+	steps := maxDepth - len(dst.Path)
+	// Keys that are too deep to be told apart are left out. They are not part
+	// of the value they would be joined with.
+	fields := slices.DeleteFunc(slices.Clone(c.fields), func(ff fieldFact) bool {
+		return depth(ff.name) > steps && strings.HasSuffix(ff.name, anyKey)
+	})
+	for _, ff := range folded(fields, steps) {
 		if len(ff.f) > 0 {
 			props = append(props, ff)
 		}

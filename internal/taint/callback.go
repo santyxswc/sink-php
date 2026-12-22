@@ -133,7 +133,7 @@ func (c *callbacks) resolve(v ir.Value) *ir.Call {
 			return nil
 		}
 		if class, method, static := strings.Cut(name.Text, "::"); static {
-			return staticCall(class, method)
+			return c.staticCall(class, method)
 		}
 		return &ir.Call{Kind: ir.CallFunction, Name: strings.TrimPrefix(name.Text, `\`)}
 	}
@@ -172,7 +172,7 @@ func (c *callbacks) resolve(v ir.Value) *ir.Call {
 		switch on := def.Args[0].(type) {
 		case ir.Const:
 			if on.Kind == ir.ConstString {
-				return staticCall(on.Text, method.Text)
+				return c.staticCall(on.Text, method.Text)
 			}
 		case ir.Place:
 			return &ir.Call{Kind: ir.CallMethod, Name: method.Text, Receiver: on}
@@ -181,11 +181,17 @@ func (c *callbacks) resolve(v ir.Value) *ir.Call {
 	return nil
 }
 
-// staticCall returns the call of a method of a class given by name.
-func staticCall(class, method string) *ir.Call {
+// staticCall returns the call of a method of a class given by name. A name in
+// a text is a full one, whatever the file imports. When the program has no
+// class with it, but only one that differs in the namespace, the name is taken
+// for an alias of that one.
+func (c *callbacks) staticCall(class, method string) *ir.Call {
 	switch strings.ToLower(class) {
 	case "", "self", "static", "parent":
 		return nil // it depends on where PHP makes the call
+	}
+	if full := c.prog.short[normName(class)]; full != "" && !c.prog.hasClass(normName(class)) {
+		class = full
 	}
 	return &ir.Call{Kind: ir.CallStatic, Class: strings.TrimPrefix(class, `\`), Name: method}
 }

@@ -8,6 +8,7 @@
 package taint
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -364,6 +365,15 @@ func (c cell) flat() fact {
 		out = join(out, ff.f.loosen()) // the rows are no longer where they were
 	}
 	return out
+}
+
+// withoutKeys returns the cell without the keys of arrays.
+func (c cell) withoutKeys() cell {
+	isKey := func(ff fieldFact) bool { return strings.HasSuffix(ff.name, anyKey) }
+	if slices.ContainsFunc(c.fields, isKey) {
+		c.fields = slices.DeleteFunc(slices.Clone(c.fields), isKey)
+	}
+	return c
 }
 
 // entry returns the field with a name, or nil.

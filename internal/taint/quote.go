@@ -263,7 +263,7 @@ func (a *analysis) concat(e *env, in *ir.Instr) fact {
 			}
 			continue
 		}
-		f := a.read(e, v, in.Span)
+		f := a.readText(e, v, in.Span)
 		switch {
 		case i == 0:
 			// Nothing stands before the first piece: it is the text

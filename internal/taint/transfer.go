@@ -614,11 +614,22 @@ func (a *analysis) read(e *env, v ir.Value, span ir.Span) fact {
 	if !ok {
 		return nil
 	}
-	return a.guarded(e, p, a.readRaw(e, v, span))
+	return a.guarded(e, p, a.readRaw(e, v, span, false))
 }
 
-// readRaw is read without the guards.
-func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
+// readText is read for a value that is turned into text. The text of an array
+// is "Array", so its keys do not get there. Its elements do not either, but a
+// value that is not known to be an array may be one that converts itself.
+func (a *analysis) readText(e *env, v ir.Value, span ir.Span) fact {
+	p, ok := v.(ir.Place)
+	if !ok {
+		return nil
+	}
+	return a.guarded(e, p, a.readRaw(e, v, span, true))
+}
+
+// readRaw is read, or readText, without the guards.
+func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 	p, ok := v.(ir.Place)
 	if !ok {
 		return nil
@@ -630,6 +641,9 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span) fact {
 		}}}
 	}
 	c := a.cellOf(e, p)
+	if text {
+		c = c.withoutKeys()
+	}
 	var back fact // read back from a store, already under the name asked for
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		// Another request may have filled the store.
@@ -860,7 +874,9 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		}
 		var f fact
 		switch in.Name {
-		case "string", "binary", "array", "object":
+		case "string", "binary":
+			f = joined(a.asText(e, in))
+		case "array", "object":
 			f = a.readAll(e, in.Args, in.Span)
 		}
 		a.setDst(e, in, f)
@@ -904,6 +920,9 @@ func (a *analysis) instr(e *env, in *ir.Instr) {
 		case "key":
 			f = a.readKeys(e, in.Args[0], in.Span)
 		default:
+			if array, ok := in.Args[0].(ir.Place); ok && in.Dst != nil && a.moveObject(e, *in.Dst, property(array, anyElement), in.Span) {
+				return
+			}
 			f = a.readElements(e, in.Args[0], in.Span)
 		}
 		a.setDst(e, in, f)
@@ -976,6 +995,38 @@ func (a *analysis) facts(e *env, in *ir.Instr) []fact {
 	return out
 }
 
+// asText is facts for operands that are turned into text.
+func (a *analysis) asText(e *env, in *ir.Instr) []fact {
+	out := make([]fact, len(in.Args))
+	for i, v := range in.Args {
+		out[i] = a.readText(e, v, in.Span)
+	}
+	return out
+}
+
+// joined returns all the taint of some facts.
+func joined(facts []fact) fact {
+	var out fact
+	for _, f := range facts {
+		out = join(out, f)
+	}
+	return out
+}
+
+// textFunctions are functions of PHP that work on text and do not take an
+// array: what they are given is turned into text first.
+var textFunctions = map[string]bool{
+	"trim": true, "ltrim": true, "rtrim": true, "chop": true, "strtolower": true, "strtoupper": true, "ucfirst": true,
+	"lcfirst": true, "ucwords": true, "substr": true, "strstr": true, "stristr": true, "strrchr": true, "strrev": true,
+	"str_pad": true, "str_repeat": true, "wordwrap": true, "nl2br": true, "strip_tags": true, "stripslashes": true,
+	"addslashes": true, "addcslashes": true, "stripcslashes": true, "htmlspecialchars": true, "htmlentities": true,
+	"htmlspecialchars_decode": true, "html_entity_decode": true, "urldecode": true, "rawurldecode": true, "urlencode": true,
+	"rawurlencode": true, "base64_decode": true, "base64_encode": true, "bin2hex": true, "hex2bin": true, "basename": true,
+	"dirname": true, "explode": true, "str_split": true, "preg_split": true, "sprintf": true, "printf": true,
+	"mb_strtolower": true, "mb_strtoupper": true, "mb_substr": true, "mb_strimwidth": true, "iconv": true,
+	"utf8_encode": true, "utf8_decode": true, "json_decode": true, "unserialize": true,
+}
+
 // readKeys returns the taint of the keys of an array. Keys written by the
 // program are clean; the keys of data that is tainted as a whole, such as
 // $_GET, are not.
@@ -993,7 +1044,7 @@ func (a *analysis) readKeys(e *env, v ir.Value, span ir.Span) fact {
 		}
 		return a.cellOf(e, p).whole
 	}
-	return a.guarded(e, p, a.readRaw(e, property(p, anyKey), span))
+	return a.guarded(e, p, a.readRaw(e, property(p, anyKey), span, false))
 }
 
 // readElements returns the taint of the elements of an array, or of the
@@ -1003,7 +1054,7 @@ func (a *analysis) readElements(e *env, v ir.Value, span ir.Span) fact {
 	if !ok || a.source(p) != nil || p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		return a.read(e, v, span)
 	}
-	return a.guarded(e, p, a.readRaw(e, property(p, anyElement), span))
+	return a.guarded(e, p, a.readRaw(e, property(p, anyElement), span, false))
 }
 
 // assign handles a copy. Between whole variables the fields are copied one
@@ -1108,7 +1159,11 @@ func (a *analysis) construct(e *env, in *ir.Instr) {
 		if skip != 0 && a.namesFunction(in) {
 			skip = 0
 		}
-		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, a.facts(e, in), "`"+in.Name+"`", skip)
+		args := a.facts(e, in)
+		if in.Name == "echo" || in.Name == "print" || in.Name == "exit" {
+			args = a.asText(e, in)
+		}
+		a.checkSinks(in, matchKey{MatchConstruct, in.Name}, nil, args, "`"+in.Name+"`", skip)
 		a.setDst(e, in, nil)
 	}
 }
@@ -1475,13 +1530,17 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		desc = "new " + c.Class + "()"
 	}
 
+	if c.Kind == ir.CallFunction && len(targets) == 0 && textFunctions[k.name] {
+		args = a.asText(e, in)
+	}
+
 	if a.render(e, in, k, class, args) {
 		return
 	}
 
 	// A callee that is itself computed is unknown code.
 	unknown := func() {
-		f := join(a.readAll(e, in.Args, in.Span), recv)
+		f := join(joined(args), recv)
 		if !keepsColumns(k, in) {
 			f = f.loosen()
 		}

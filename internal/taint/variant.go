@@ -16,7 +16,7 @@ import (
 
 // maxVariants bounds how many sets of constants a function is analyzed for
 // on its own. Calls with further ones use the summary for any argument.
-const maxVariants = 16
+const maxVariants = 32
 
 // choice is a parameter whose value is worth knowing, or only its type.
 type choice struct {

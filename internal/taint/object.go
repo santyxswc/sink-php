@@ -55,7 +55,7 @@ func (o *objectFlow) equal(p *objectFlow) bool {
 		}
 	}
 	for prop, f := range o.source {
-		if f.kindsOf(labelSource) != p.source[prop].kindsOf(labelSource) {
+		if !sameTaint(f, p.source[prop]) {
 			return false
 		}
 	}
@@ -90,24 +90,27 @@ func addKinds(table *map[string]Kinds, prop string, kinds Kinds) {
 
 // labelOf returns the label of what a property of $this holds on entry to
 // the function being analyzed. These labels are below zero.
-func (eng *Engine) labelOf(prop string) int {
-	label, ok := eng.propLabels[prop]
+func (a *analysis) labelOf(prop string) int {
+	label, ok := a.propLabels[prop]
 	if !ok {
-		eng.props = append(eng.props, prop)
-		label = -len(eng.props)
-		eng.propLabels[prop] = label
+		if a.propLabels == nil {
+			a.propLabels = map[string]int{}
+		}
+		a.props = append(a.props, prop)
+		label = -len(a.props)
+		a.propLabels[prop] = label
 	}
 	return label
 }
 
 // propertyOf returns the property an object label stands for, and whether
 // the label is one.
-func (eng *Engine) propertyOf(label int) (string, bool) {
+func (a *analysis) propertyOf(label int) (string, bool) {
 	switch {
 	case label == labelThis:
 		return wholeObject, true
 	case label < 0:
-		return eng.props[-label-1], true
+		return a.props[-label-1], true
 	}
 	return "", false
 }
@@ -116,15 +119,25 @@ func (eng *Engine) propertyOf(label int) (string, bool) {
 // from outside: reading $o->name or $o['name'] runs a method of the class,
 // which may return what another property holds.
 func (p *program) opaque(class string) bool {
-	if class == "" {
-		return false
+	return p.opaques[class]
+}
+
+// findOpaque works out which classes are opaque, and the properties they
+// declare.
+func (p *program) findOpaque() {
+	for class := range p.classes {
+		if len(p.findMethod(class, "__get")) == 0 && len(p.findMethod(class, "offsetget")) == 0 {
+			continue
+		}
+		p.opaques[class] = true
+		for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
+			for _, info := range p.classes[c] {
+				for _, prop := range info.decl.Props {
+					p.fixed[prop.Name] = true
+				}
+			}
+		}
 	}
-	known, ok := p.opaques[class]
-	if !ok {
-		known = len(p.findMethod(class, "__get")) > 0 || len(p.findMethod(class, "offsetget")) > 0
-		p.opaques[class] = known
-	}
-	return known
 }
 
 // anyProperty is the field where an object of an opaque class also keeps
@@ -155,26 +168,8 @@ func (p *program) magic(field string) string {
 		base, last = b+nested, field[len(b)+len(nested):]
 	}
 	name, isProp := strings.CutPrefix(last, "->")
-	if isProp {
-		if p.fixed == nil {
-			p.fixed = map[string]bool{}
-			for class, infos := range p.classes {
-				if !p.opaque(class) {
-					continue
-				}
-				for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
-					infos = append(infos[:len(infos):len(infos)], p.classes[c]...)
-				}
-				for _, info := range infos {
-					for _, prop := range info.decl.Props {
-						p.fixed[prop.Name] = true
-					}
-				}
-			}
-		}
-		if p.fixed[name] {
-			return ""
-		}
+	if isProp && p.fixed[name] {
+		return ""
 	}
 	return base + anyProperty
 }
@@ -197,7 +192,7 @@ func (a *analysis) own(p ir.Place, prop string, whole fact) fact {
 	out := make(fact, 0, len(whole))
 	for _, it := range whole {
 		if it.label == labelThis {
-			it.label = a.eng.labelOf(prop)
+			it.label = a.labelOf(prop)
 			out = join(out, fact{it})
 			continue
 		}
@@ -324,7 +319,7 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 		for name := range store.fields {
 			note(name)
 		}
-		a.eng.storeReaders[a.u] = struct{}{}
+		a.readsStore = true
 		kept := join(store.whole, store.fields[base])
 		whole = join(whole, kept.step(a.path, span, "read back from `"+shown(src)+"`, where an earlier request kept it"))
 	}
@@ -394,7 +389,7 @@ func (a *analysis) leaveObject(e *env) {
 		}
 		flow := &a.sum.object
 		for _, it := range a.guarded(e, this, f) {
-			from, own := a.eng.propertyOf(it.label)
+			from, own := a.propertyOf(it.label)
 			switch {
 			case own:
 				if from != prop {

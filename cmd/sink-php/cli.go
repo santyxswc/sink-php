@@ -373,7 +373,7 @@ func newScanCommand(stdout, stderr io.Writer) *cobra.Command {
 	// The profiles are for working on the tool, not for using it.
 	_ = cmd.Flags().MarkHidden("cpuprofile")
 	_ = cmd.Flags().MarkHidden("memprofile")
-	cmd.Flags().IntVar(&workers, "workers", runtime.GOMAXPROCS(0), "number of files analyzed in parallel")
+	cmd.Flags().IntVar(&workers, "workers", runtime.GOMAXPROCS(0), "number of files and functions analyzed in parallel")
 	return cmd
 }
 

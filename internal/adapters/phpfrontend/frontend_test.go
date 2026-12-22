@@ -145,7 +145,7 @@ func FuzzAnalyze(f *testing.F) {
 				t.Fatalf("location %+v outside a file of %d lines", loc, lines)
 			}
 		}
-		findings, stats := taint.Analyze(context.Background(), model, []*ir.File{res.IR, host.IR})
+		findings, stats := taint.Analyze(context.Background(), model, []*ir.File{res.IR, host.IR}, 2)
 		if stats.NotSolved != 0 {
 			t.Fatalf("the dataflow of %d functions did not converge", stats.NotSolved)
 		}

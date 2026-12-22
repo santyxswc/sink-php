@@ -241,29 +241,32 @@ func (a *analysis) constantOf(v ir.Value) (ir.Const, bool) {
 	return ir.Const{}, false
 }
 
-// variant returns the unit whose summary a call uses: the function as the
-// constants of the call run it, or as any argument would.
-func (a *analysis) variant(t *unit, in *ir.Instr) *unit {
-	if !t.studied {
-		t.studied = true
-		t.switches, t.passed = switchesOf(t.fn)
-	}
+// request is a set of constants a call gives to a function.
+type request struct {
+	key    string // tells it from other sets
+	consts map[string]ir.Const
+	handed bool // the function passes one of them to another call
+}
+
+// constants returns the constants a call gives to the parameters of a
+// function that decide a branch; the key is empty when there are none.
+func (a *analysis) constants(t *unit, in *ir.Instr) request {
+	t.study.Do(func() { t.switches, t.passed = switchesOf(t.fn) })
 	if len(t.switches) == 0 || t.fn.Kind == ir.FuncClosure || t.fn.Kind == ir.FuncArrow {
-		return t
+		return request{}
 	}
 	given := map[int]ir.Value{}
 	for j, v := range in.Args {
 		params := bind(t.fn, in.Call, j)
 		if len(params) != 1 {
-			return t // unpacked: it may fill any parameter
+			return request{} // unpacked: it may fill any parameter
 		}
 		if j < len(in.Call.ArgInfo) && in.Call.ArgInfo[j].Spread {
-			return t
+			return request{}
 		}
 		given[params[0]] = v
 	}
-	consts := map[string]ir.Const{}
-	handed := false // to another call
+	r := request{consts: map[string]ir.Const{}}
 	var key strings.Builder
 	for _, i := range t.switches {
 		p := t.fn.Params[i]
@@ -278,43 +281,39 @@ func (a *analysis) variant(t *unit, in *ir.Instr) *unit {
 			key.WriteString("?\x00")
 			continue
 		}
-		consts[p.Name] = c
-		handed = handed || t.passed[p.Name]
+		r.consts[p.Name] = c
+		r.handed = r.handed || t.passed[p.Name]
 		key.WriteString(strconv.Itoa(int(c.Kind)) + c.Text + "\x00")
 	}
-	if len(consts) == 0 {
+	if len(r.consts) == 0 {
+		return request{}
+	}
+	r.key = key.String()
+	return r
+}
+
+// variant returns the unit whose summary a call uses: the function as the
+// constants of the call run it, or as any argument would. A variant that is
+// new joins the units of the program.
+func (eng *Engine) variant(t *unit, r request) *unit {
+	if r.key == "" {
 		return t
 	}
-	if v, ok := t.variants[key.String()]; ok {
+	if v, ok := t.variants[r.key]; ok {
 		return v
 	}
 	if len(t.variants) >= maxVariants {
 		return t
 	}
-	fn := settled(t.fn, consts)
+	fn := settled(t.fn, r.consts)
 	v := t
-	if handed || !slices.Equal(fn.Blocks, t.fn.Blocks) {
-		v = a.eng.newUnit(&unit{file: t.file, index: t.index, fn: fn, sum: &summary{}, base: t, consts: consts, studied: true})
+	if r.handed || !slices.Equal(fn.Blocks, t.fn.Blocks) {
+		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: fn, sum: &summary{}, base: t, consts: r.consts}
+		eng.prog.units = append(eng.prog.units, v)
 	}
 	if t.variants == nil {
 		t.variants = map[string]*unit{}
 	}
-	t.variants[key.String()] = v
+	t.variants[r.key] = v
 	return v
-}
-
-// newUnit adds a unit to the ones to analyze.
-func (eng *Engine) newUnit(u *unit) *unit {
-	u.id = len(eng.queued)
-	eng.queued = append(eng.queued, false)
-	eng.push(u)
-	return u
-}
-
-// push queues a unit for analysis unless it is waiting already.
-func (eng *Engine) push(u *unit) {
-	if !eng.queued[u.id] {
-		eng.queued[u.id] = true
-		eng.queue = append(eng.queue, u)
-	}
 }

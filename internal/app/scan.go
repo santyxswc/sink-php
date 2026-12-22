@@ -238,7 +238,7 @@ feed:
 		// The taint analysis sees the whole program at once: data that
 		// enters in one file may reach a sink in another.
 		result.Rules = s.Model.Rules
-		found, stats := taint.Analyze(ctx, s.Model, program)
+		found, stats := taint.Analyze(ctx, s.Model, program, s.Workers)
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}

@@ -19,9 +19,9 @@ What was measured:
 
 | Item | Value |
 |------|-------|
-| Tool | `sink-php` v0.5.0 |
+| Tool | `sink-php` v0.6.0 |
 | Target | DVWA, upstream `master`, commit `5c41a21910ff71d9aabfa356193c2fb9af035661` (2026-12-11) |
-| Date | 2026-12-19 |
+| Date | 2026-12-22 |
 | Command | `sink-php scan . --stats -o dvwa-eval.txt`, run from the DVWA root |
 | Rules | the built-in pack: `php/sql-injection`, `php/reflected-xss`, `php/command-injection`, `php/file-inclusion`, `php/path-traversal`, `php/code-injection`, `php/unsafe-deserialization` |
 | Sources | `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`; the request-controlled keys of `$_SERVER` (`HTTP_*`, `REQUEST_URI`, `PHP_SELF`, ...); `$_FILES[...]['name']`, `['type']` and `['full_path']`; `file_get_contents('php://input')` and `fopen('php://input')` |
@@ -44,16 +44,16 @@ behaves on this code, not on PHP applications in general.
 
 ## Summary
 
-Precision (94 findings):
+Precision (97 findings):
 
 | Verdict | Count |
 |---------|-------|
-| TP | 69 |
+| TP | 72 |
 | True flow, low impact | 12 |
 | FP | 13 |
-| **Total** | **94** |
-| Precision, TP only | 69 / 94 = 73.4% |
-| Precision, TP and true flows | 81 / 94 = 86.2% |
+| **Total** | **97** |
+| Precision, TP only | 72 / 97 = 74.2% |
+| Precision, TP and true flows | 84 / 97 = 86.6% |
 
 Recall (in-scope intended weaknesses, module x level, low/medium/high only):
 
@@ -92,7 +92,7 @@ reported source line is the first line of the statement, not the line of the
 source itself (for example `cryptography/source/low.php:52` for a
 `$_SERVER['PHP_SELF']` on line 56).
 
-### php/reflected-xss (55)
+### php/reflected-xss (58)
 
 | Location | Source | Verdict | Reason |
 |----------|--------|---------|--------|
@@ -142,6 +142,8 @@ source itself (for example `cryptography/source/low.php:52` for a
 | dvwaPage.inc.php:389 | `$_POST['txtName']` (xss_s/source/high.php:6), stored in `guestbook` (line 19) | TP | Stored XSS, high. The regex at line 14 removes only `<script`. |
 | dvwaPage.inc.php:389 | `$_SERVER['HTTP_X_FORWARDED_FOR']` (bac/source/low.php:77), stored in `bac_log` (line 81) | TP | Broken Access Control. The header is stored in `bac_log.ip_address`, read back at bac/index.php:58 and printed raw in the access log (line 71), shown at every level. The column holds 50 characters, enough for `<img src=x onerror=alert(1)>`. |
 | dvwaPage.inc.php:389 | `$_SERVER['HTTP_X_FORWARDED_FOR']` (bac/source/medium.php:69), stored in `bac_log` (line 73) | TP | Same, written by the medium level. |
+| dvwaPage.inc.php:389 | `$_SERVER['HTTP_X_FORWARDED_FOR']` (bac/source/high.php:92), stored in `bac_log` (line 97) | TP | Same, written by the high level with a prepared statement. It stops the SQL injection of the lower levels, but the header is stored as it was sent. |
+| dvwaPage.inc.php:389 | `$_SERVER['HTTP_X_FORWARDED_FOR']` (bac/source/impossible.php:188 and :223), stored in `bac_log` (lines 211 and 257) | TP (2) | Same, written by two functions of the impossible level, also with prepared statements: the level has a stored XSS. |
 | dvwaPage.inc.php:389 | `php://input` (authbypass/change_user_details.php:26), stored in `users` (line 48) | TP | Broken Access Control, low. Names written through `change_user_details.php:47` are read back at bac/source/low.php:36 and printed raw in the profile (line 44); the profile is shown when the `user_id` cookie equals the id asked for, both set by the attacker. `bac/source/medium.php:28-38` prints the same columns raw and is part of the same finding; the trace shows the low page. `bac/source/high.php` escapes them with `htmlspecialchars`. |
 | authbypass/get_user_data.php:40 | `php://input` (authbypass/change_user_details.php:26), stored in `users` (line 48) | TP | Authorisation Bypass. Names written through `change_user_details.php` are printed by `json_encode` without a `Content-Type` header, so as `text/html`; `json_encode` leaves `<` and `>` intact. |
 | sqli/test.php:12 | `php://input` (authbypass/change_user_details.php:26), stored in `users` (line 48) | FP | Leftover test script. See [False positives](#false-positives). |
@@ -400,12 +402,10 @@ text of each query at a SQL sink, keeps the request data that an `INSERT` or
 `UPDATE` writes by table and column, and gives the result of a `SELECT` what
 its columns hold. What remains:
 
-* Prepared statements, in v0.5.0. The query text holds `?` and the values are
-  bound with `mysqli_stmt_bind_param()`, which v0.5.0 does not read; the code
-  after it does ([below](#after-v050)). `bac/source/high.php:92-97`
-  writes `X-Forwarded-For` into `bac_log` this way; the access log at
-  `bac/index.php:71` is still reported, through the writes of the low and
-  medium levels.
+* Prepared statements were a miss of v0.5.0; v0.6.0 reads the values bound to
+  them inside one function. `bac/source/high.php:92-97`
+  writes `X-Forwarded-For` into `bac_log` this way. A statement prepared in
+  one function and run in another is still a miss.
 * Tables are matched by name, whatever the connection, so a script that reads
   another server's table of the same name is linked (`sqli/test.php:12`, an
   FP).
@@ -438,21 +438,22 @@ request chose", which is a file inclusion in all but name.
 
 The first run of this evaluation used an earlier state of the tool, before
 validation guards and before the sources beyond the four request arrays, with
-the same DVWA commit. The columns "v0.2.0" to "v0.5.0" are the tags of those
-names; v0.3.0 adds quoting context, v0.4.0 the session store and v0.5.0 the
-database tables and the messages of failed queries.
+the same DVWA commit. The columns "v0.2.0" to "v0.6.0" are the tags of those
+names; v0.3.0 adds quoting context, v0.4.0 the session store, v0.5.0 the
+database tables and the messages of failed queries, and v0.6.0 prepared
+statements, the properties of objects and constant arguments.
 
-| Item | First run | v0.2.0 | v0.3.0 | v0.4.0 | v0.5.0 |
-|------|-----------|--------|--------|--------|--------|
-| Findings | 66 | 76 | 79 | 82 | 94 |
-| TP | 41 | 52 | 55 | 58 | 69 |
-| True flow, low impact | 13 | 12 | 12 | 12 | 12 |
-| FP | 12 | 12 | 12 | 12 | 13 |
-| Precision, TP only | 62.1% | 68.4% | 69.6% | 70.7% | 73.4% |
-| Precision, TP and true flows | 81.8% | 84.2% | 84.8% | 85.4% | 86.2% |
-| Detected units | 16 / 25 | 17 / 25 | 18 / 25 | 19 / 25 | 22 / 25 |
-| Recall | 64.0% | 68.0% | 72.0% | 76.0% | 88.0% |
-| Recall without stored and DOM XSS (19 units) | 84.2% | 89.5% | 94.7% | 100.0% | 100.0% |
+| Item | First run | v0.2.0 | v0.3.0 | v0.4.0 | v0.5.0 | v0.6.0 |
+|------|-----------|--------|--------|--------|--------|--------|
+| Findings | 66 | 76 | 79 | 82 | 94 | 97 |
+| TP | 41 | 52 | 55 | 58 | 69 | 72 |
+| True flow, low impact | 13 | 12 | 12 | 12 | 12 | 12 |
+| FP | 12 | 12 | 12 | 12 | 13 | 13 |
+| Precision, TP only | 62.1% | 68.4% | 69.6% | 70.7% | 73.4% | 74.2% |
+| Precision, TP and true flows | 81.8% | 84.2% | 84.8% | 85.4% | 86.2% | 86.6% |
+| Detected units | 16 / 25 | 17 / 25 | 18 / 25 | 19 / 25 | 22 / 25 | 22 / 25 |
+| Recall | 64.0% | 68.0% | 72.0% | 76.0% | 88.0% | 88.0% |
+| Recall without stored and DOM XSS (19 units) | 84.2% | 89.5% | 94.7% | 100.0% | 100.0% | 100.0% |
 
 * Validation guards (`is_numeric`, `in_array` with a constant list, anchored
   `preg_match`): 7 FPs removed (`bac` medium 4, `exec` impossible 2, `fi`
@@ -494,53 +495,47 @@ database tables and the messages of failed queries.
   reported them and `sink-php` did not. The model was added afterwards
   ([Exceptions carry no taint, with one exception](design.md#what-the-analysis-does-not-do)). The
   other 91 findings and their verdicts are the same.
-
-### After v0.5.0
-
-The tables of this page are those of v0.5.0. The code after it also reads the
-values bound to prepared statements, and reports 97 findings: 3 TPs more, all
-XSS at `dvwaPage.inc.php:389` through the access log of `bac/index.php:71`.
-`X-Forwarded-For` is stored by the prepared `INSERT` of
-`bac/source/high.php:97` and by the two of `bac/source/impossible.php:211` and
-`:257`. A prepared statement stops the SQL injection of the lower levels, but
-the header is stored as it was sent, and the log prints it raw: the
-"impossible" level has a stored XSS too. The location was already found
-through the low and medium levels, so the counts by location do not change.
+* Prepared statements: 3 TPs added, all XSS through the `bac` access log, from
+  `bac/source/high.php:97` and `bac/source/impossible.php:211` and `:257`. The
+  other 94 findings and their verdicts are the same.
+* Properties of objects and constant arguments: no change on DVWA, which has
+  few classes. Their effect is on [large projects](#large-real-projects).
 
 ## Large real projects
 
 DVWA is small and written to be vulnerable. To see what a user of a large
-application gets, the findings of v0.5.0 on two of them were sampled at random
-(30 each, seed 20261222) and each was read in the code along its trace.
+application gets, findings on TorrentPier 2.8.8 and Admidio 5.0.8 were sampled
+at random, and each was read in the code along its trace. Nothing was run.
 
-| Project | Findings, v0.5.0 | Sampled | TP | FP | Findings, after v0.5.0 |
-|---------|------------------|---------|----|----|------------------------|
-| TorrentPier 2.8.8 | 1459 | 30 | 0 | 30 | 310 |
-| Admidio 5.0.8 | 721 | 30 | 0 | 30 | 254 |
+| Sample | Code | Findings (TorrentPier / Admidio) | Read | TP | Low impact | FP |
+|--------|------|----------------------------------|------|----|------------|----|
+| First, seed 20261222 | v0.5.0 | 1459 / 721 | 30 + 30 | 0 | 0 | 60 |
+| Second, seed 20261223 | during v0.6.0, with properties told apart and constant arguments | 310 / 254 | 30 + 30 | 3 | 1 | 56 |
+| None | v0.6.0 | 135 / 234 | | | | |
 
-**On these projects nearly everything v0.5.0 reports is noise.** With none
-right in 30, the precision is below about 10% in each (95% confidence). It is
-not zero: both projects have a published vulnerability that the tool does
-report ([testdata/cves](../testdata/cves/README.md)), and no sample of 30
-happened to include it.
+**Most of what the tool reports on these projects is still noise.** The
+second sample puts the precision near 5% (3 in 60; the 95% interval goes from
+2% to 14%). v0.6.0 removes more false positives found in that sample and keeps
+its four real flows, so its precision should be higher, but it was not sampled
+again and no number is given. The real flows are not described here because
+they may not be public.
 
-The causes in the sample. A finding can have more than one:
+The causes found, and what was done:
 
-| Cause | Findings in the sample | State |
-|-------|------------------------|-------|
-| The object is one value in the summary of a method: what is stored in one property comes out of another | 54 | Fixed after v0.5.0, also for objects kept in the session or in another object |
-| A function of the program that cleans its input also has a branch that does not, chosen by a constant argument or a default | 3 to 5 | Fixed after v0.5.0 for literal arguments and defaults |
-| Cleaning through `array_map()` with the name of a function | 5 | Open |
-| A method found by its name alone, in a class that has nothing to do with the object | 3 | Open |
-| `preg_replace()` that leaves only safe characters | 3 | Open |
-| Array elements merged when the array is passed to a function | 2 | Open |
-| `echo` of a built-in function that returns a boolean | 2 | Open |
-| The `int` type of a parameter ignored | 1 | Open |
+| Cause | State |
+|-------|-------|
+| The object was one value in the summary of a method: what one property stored came out of another. 54 of the 60 in the first sample | Fixed in v0.6.0 |
+| A function that cleans its input has a branch that does not, chosen by a constant argument or a default | Fixed in v0.6.0 for literals |
+| `->fetch()` on the result of a query was taken for a method of the program with that name. 17 of the 60 in the second sample | Fixed in v0.6.0 for the methods of the database classes |
+| `print_r($x, true)` as output, `echo` of a function that returns a status | Fixed in v0.6.0 |
+| Arrays and objects lose their fields when they are returned or passed as an argument. 10 in the second sample | Open |
+| The taint of the values of an array reaches its keys after a write with a computed key. 6 in the second sample | Open |
+| Cleaning by reference (`settype()`, an array walked by reference) is lost to the caller. 5 in the second sample | Open |
+| Validators that throw, or that belong to a library, are not guards. 4 in the second sample | Open |
+| `preg_replace()` that leaves only safe characters; `array_map()` with the name of a function | Open |
 
-The last column of the first table is the count with both fixes
-([Properties and constant arguments](design.md#calls-and-summaries)). DVWA keeps its 97 findings and
-the eight published vulnerabilities are still reported. What remains on the
-two projects has not been sampled again.
+DVWA keeps every finding through these changes, and the eight
+[published vulnerabilities](../testdata/cves/README.md) are still reported.
 
 ## Comparison with Psalm and Semgrep
 
@@ -552,7 +547,7 @@ times, and prints the tables below.
 
 | Tool | Version | Configuration |
 |------|---------|---------------|
-| `sink-php` | v0.5.0 | Built-in rules |
+| `sink-php` | v0.6.0 | Built-in rules |
 | Psalm | 7.44.0, PHP 8.5.14 in the `composer:2.11.4` image | `--taint-analysis`; default configuration plus `allFunctionsGlobal` and `allConstantsGlobal`, which Psalm's own messages suggest for code without an autoloader; no plugin |
 | Semgrep CE | 1.190.0 | Registry packs `p/php` and `p/phpcs-security-audit`, no login, metrics off. Taint analysis inside one function only |
 
@@ -577,12 +572,12 @@ the line where a query string is built and the other two report the call.
 XSS findings at the page renderer (`dvwaPage.inc.php:389`) are told apart by
 the trace. The details are in [bench/README.md](../bench/README.md#ground-truth-and-matching).
 
-Counted by location, the 94 findings of `sink-php` are 62 TPs, 11 FPs and 9
-locations of low impact. The 69 TP findings of the [Summary](#summary) become
+Counted by location, the 97 findings of `sink-php` are 62 TPs, 11 FPs and 9
+locations of low impact. The 72 TP findings of the [Summary](#summary) become
 62 because some pairs share a location (the two hidden inputs of `captcha`
 low and medium, the two parameters of `view_help.php:22`, `view_source.php:66`
 and `view_source.php` printing both parameters, the message and the name of
-`xss_s` low, and the two levels that write the `bac` access log); the 13 FP
+`xss_s` low, and the levels that write the `bac` access log); the 13 FP
 findings become 11 because the `order` and `user` API controllers echo two
 flows each.
 
@@ -590,7 +585,7 @@ flows each.
 
 | Tool | Findings | TP | FP | Misses | Precision | Recall |
 |------|----------|----|----|--------|-----------|--------|
-| `sink-php` | 94 | 62 | 11 | 3 | 62 / 73 = 84.9% | 62 / 65 = 95.4% |
+| `sink-php` | 97 | 62 | 11 | 3 | 62 / 73 = 84.9% | 62 / 65 = 95.4% |
 | Psalm | 79 | 25 | 22 | 40 | 25 / 47 = 53.2% | 25 / 65 = 38.5% |
 | Semgrep CE | 54 | 20 | 8 | 45 | 20 / 28 = 71.4% | 20 / 65 = 30.8% |
 
@@ -624,7 +619,10 @@ Outside the seven classes, not scored: Psalm reports `TaintedHardcodedSecret`
 `TaintedTimingComparison` (3) and `TaintedCookie` (1); Semgrep reports
 `weak-crypto` (21) and `phpinfo-use` (1).
 
-Time and peak memory of one scan of DVWA, median of three runs:
+Time and peak memory of one scan of DVWA, median of three runs, measured with
+v0.5.0. Run side by side on a busier machine, v0.6.0 takes the same time on
+DVWA; on the Laravel framework it takes about 1.6 times as long as v0.5.0 and
+17% more memory, the price of a summary for each set of constants:
 
 | Tool | Wall time | Range of the three runs | Peak memory (RSS) |
 |------|-----------|-------------------------|-------------------|
@@ -687,9 +685,8 @@ tables, by reading the queries. They agree on two stored XSS:
 * `bac/index.php:71`. `X-Forwarded-For` is written into `bac_log.ip_address`
   and printed raw in the access log of every level. The column holds 50
   characters, enough for `<img src=x onerror=alert(1)>`. `sink-php` follows
-  the writes of the low and medium levels, which build the `INSERT` by
-  concatenation; Psalm also follows the prepared statement of
-  `bac/source/high.php:92-97`, whose bound values `sink-php` does not read.
+  the writes of every level; Psalm follows the prepared statement of
+  `bac/source/high.php:92-97`.
 * `authbypass/get_user_data.php:40`. Names written by
   `change_user_details.php:47` are printed as JSON without a `Content-Type`
   header, so as `text/html`. The trace of `sink-php` starts at that
@@ -745,8 +742,7 @@ These times are for 176 files; the Laravel scan in the
 
 In short, on this target `sink-php` has the highest recall and precision.
 No location of the list is found by Psalm or Semgrep CE and missed by
-`sink-php`. Psalm also follows the `bac_log` write of a prepared statement,
-which adds no location here; Semgrep CE finds what fits in one function. The
+`sink-php`. Semgrep CE finds what fits in one function. The
 three locations `sink-php` misses are DOM XSS (`xss_d`), which no tool here
 reports.
 
@@ -780,7 +776,7 @@ other tools do on the same shapes; it is not a fair recall test of them.
 ```sh
 # Build the tool.
 git clone https://github.com/santyxswc/sink-php.git
-git -C sink-php checkout v0.5.0
+git -C sink-php checkout v0.6.0
 cd sink-php
 go build -o sink-php-eval ./cmd/sink-php
 cd ..
@@ -798,7 +794,7 @@ cd DVWA
 ../sink-php/sink-php-eval dump ir vulnerabilities/sqli/source/medium.php
 ```
 
-The report should list 94 findings in 176 files. Building the tag `v0.4.0`
+The report should list 97 findings in 176 files. Building the tag `v0.4.0`
 instead gives the 82 findings without the nine of the database tables and the
 three of the messages of failed queries,
 `v0.3.0` the 79 without the three of the session store, and

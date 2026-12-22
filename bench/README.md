@@ -110,7 +110,7 @@ locations, optional shared sinks, the impact, the DVWA module and level it
 belongs to, and where it comes from. Its origin is:
 
 * `evaluation`: the 25 intended weaknesses of DVWA in scope and the other
-  flaws found while triaging the 94 findings of sink-php, both from
+  flaws found while triaging the 97 findings of sink-php, both from
   [docs/evaluation.md](../docs/evaluation.md).
 * `psalm` or `semgrep`: a finding of that tool that matched no entry, was read
   in the DVWA source, and was judged real. All tools are then scored on it.

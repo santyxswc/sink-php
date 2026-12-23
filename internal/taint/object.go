@@ -197,12 +197,30 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 	if len(src.Path) == 0 && len(dst.Path) > 0 {
 		return a.putObject(e, dst, a.cellOf(e, src).mapFacts(func(f fact) fact { return a.guarded(e, src, f) }), span)
 	}
-	if len(src.Path) == 0 || len(src.Path) >= maxDepth || len(dst.Path) != 0 || a.objectSource(src) != 0 {
+	if len(dst.Path) != 0 {
 		return false
+	}
+	out, ok := a.takeObject(e, src, span)
+	if !ok {
+		return false
+	}
+	a.unguard(e, dst)
+	if named(dst) {
+		out = out.mapFacts(func(f fact) fact { return f.step(a.path, span, "assigned to `"+dst.String()+"`") })
+	}
+	e.set(a.key(dst), out)
+	return true
+}
+
+// takeObject reads an object or an array out of a field of a variable, with
+// its own fields apart. It reports false when none of them is known.
+func (a *analysis) takeObject(e *env, src ir.Place, span ir.Span) (cell, bool) {
+	if len(src.Path) == 0 || len(src.Path) >= maxDepth || a.source(src) != nil || a.objectSource(src) != 0 {
+		return cell{}, false
 	}
 	base, _ := fieldPath(src.Path)
 	if base == "" || depth(base) < len(src.Path) {
-		return false
+		return cell{}, false
 	}
 	props := map[string]bool{}
 	note := func(name string) {
@@ -230,7 +248,7 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 		whole = join(whole, kept.step(a.path, span, "read back from `"+shown(src)+"`, where an earlier request kept it"))
 	}
 	if len(props) == 0 {
-		return false
+		return cell{}, false
 	}
 	out := cell{whole: whole}
 	for _, prop := range sortedKeys(props) {
@@ -239,16 +257,7 @@ func (a *analysis) moveObject(e *env, dst, src ir.Place, span ir.Span) bool {
 			out = out.withField(prop, f, true)
 		}
 	}
-	a.unguard(e, dst)
-	out = out.mapFacts(func(f fact) fact {
-		f = a.guarded(e, src, f)
-		if named(dst) {
-			f = f.step(a.path, span, "assigned to `"+dst.String()+"`")
-		}
-		return f
-	})
-	e.set(a.key(dst), out)
-	return true
+	return out.mapFacts(func(f fact) fact { return a.guarded(e, src, f) }), true
 }
 
 // putObject stores an object in a field of a variable with its properties

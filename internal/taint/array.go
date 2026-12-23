@@ -91,7 +91,7 @@ func (a *analysis) keeps(e *env, in *ir.Instr, k matchKey, desc string) bool {
 			out, _ = joinCells(out, cell{whole: a.read(e, v, in.Span)})
 			continue
 		}
-		c := a.partsOf(e, v, a.read(e, v, in.Span))
+		c := a.partsOf(e, v, a.read(e, v, in.Span), in.Span)
 		if !f.numbers {
 			c = c.numberedAgain()
 		}

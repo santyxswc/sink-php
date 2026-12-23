@@ -455,7 +455,7 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 	if fn != t.source {
 		v = &unit{id: len(eng.prog.units), file: t.file, index: t.index, fn: eng.prog.shaped(t.file, fn), source: fn, sum: &summary{}, base: t}
 		eng.prog.units = append(eng.prog.units, v)
-		eng.prog.findPrefixes([]*unit{v})
+		eng.prog.findNamePatterns([]*unit{v})
 	}
 	if t.variants == nil {
 		t.variants = map[string]*unit{}

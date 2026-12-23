@@ -137,10 +137,10 @@ type program struct {
 	labels   map[string]string   // the constants of classes that hold a text, by name (see label.go)
 	naming   map[string][]string // the superglobals that the default values of properties name (see superglobal.go)
 
-	refs      references      // the arguments that calls may change
-	globals   map[string]bool // the global variables that functions write
-	anyGlobal bool            // a function may write any of them
-	prefixes  []string        // the starts of the names variables are written by
+	refs         references      // the arguments that calls may change
+	globals      map[string]bool // the global variables that functions write
+	anyGlobal    bool            // a function may write any of them
+	namePatterns []string        // the patterns of the names variables are written by
 }
 
 // normName returns a function or class name the way the index stores it.

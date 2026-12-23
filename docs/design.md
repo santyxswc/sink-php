@@ -509,12 +509,12 @@ Most entries are temporaries that one block sets and reads. They are taken out o
 | `iter` | `valid` is clean. `key` is the taint of the keys: for a variable that holds an array the program built, the whole fact only, so the keys are clean unless the whole array is tainted; for a source such as `$_GET`, or an access with a path, all the taint. Any other step is the taint of the iterated value. |
 | `yield` | The yielded value is recorded in the summary as returned. The key is ignored. The value sent in is clean. |
 | `catch` | The exception variable is clean. Exceptions do not carry taint. |
-| `var-read` (`$$n`) | The join of the taint of every variable in scope, and of the wildcard entries. The name is unknown, so it may be any of them; when its start is known, any of the ones that start so. |
-| `var-write` (`$$n = v`, `extract($a)`) | The taint of the value is added to the wildcard entry `*`, or to `*` and the start of the name when it is known. |
+| `var-read` (`$$n`) | The join of the taint of every variable in scope, and of the wildcard entries. The name is unknown, so it may be any of them; when its start or its end is known, any of the ones that start and end so. |
+| `var-write` (`$$n = v`, `extract($a)`) | The taint of the value is added to the wildcard entry `*`, or to `*` and the pattern of the name when its start or its end is known. |
 
 Every read of a named place consults the guards about it, and every write to a place forgets them ([Validation guards](#validation-guards)). The table leaves this out.
 
-The wildcard entry is never cleared, and every read of a named variable includes it, and the ones with a start that its name has. After `extract($_GET)` or `$$name = ...`, a read of any variable is tainted, including one that was assigned a constant afterwards. The trace then shows the `extract()` step:
+The wildcard entry is never cleared, and every read of a named variable includes it, and the ones with a pattern that its name matches. After `extract($_GET)` or `$$name = ...`, a read of any variable is tainted, including one that was assigned a constant afterwards. The trace then shows the `extract()` step:
 
 ```php
 <?php
@@ -629,6 +629,10 @@ The path reaches the sink of `file_get_contents`, and the `echo` of its result i
 Constructs are sinks the same way. For `include` the path is the checked argument.
 
 **Flows.** A flow moves taint from a position (an argument, all arguments or the receiver) to the return value, to the receiver or to another argument, removing some kinds on the way. A sanitizer is a flow that removes kinds. A sanitizer with `within: quotes` removes them only between quotes ([Quoting context](#quoting-context)). A propagator removes none. A flow to the receiver is a weak write: it adds to the receiver and removes nothing from it. A flow to `arg[N]` is for a function that fills an argument passed by reference, such as `preg_match($re, $text, $found)`. The argument at that position, when it is a variable, is written with the taint of the source position, so `$found` holds what the function took from `$text`. The write replaces what the variable held. The step is `written to` the variable `by` the call. The PHP pack uses it for `preg_match`, `preg_match_all`, `parse_str` and `mb_parse_str`. A call whose callee is a function of the program is not affected: it is handled by its summary.
+
+**Elements with fields.** When an element or a property that holds an array or an object is returned or passed as an argument, its own fields stay apart. After `$core->user['lang'] = $_GET['l']`, a function with `return $core->user` gives back an array whose element `lang` is tainted, and `name` is not.
+
+**Connections.** Where a connection goes to is not part of what its queries return. The rule files say so with sanitizers for `new PDO()`, `new mysqli()`, `mysqli_connect()`, `ADONewConnection()` and the like. Without them, the installer of an application, which reads the type of the database from the request, tainted every row that the application reads.
 
 **Rows.** What a query returns is made of the rows of the database, not of the text of the query. A sink with `result: rows` in the rule files gives a result without the taint of its arguments; the receiver still counts. When the text can be changed by the request, the injection is reported at the query. An attacker can then choose the rows too, but the pages that print them are not reported for it: the flaw is one, and it is in the query. What earlier requests stored in the columns a query reads is another matter, and is followed ([Includes and globals](#includes-and-globals)).
 
@@ -1062,7 +1066,7 @@ Two paths that join keep what they have in common. What is known is then written
 * A branch on a known condition becomes a jump. `==` counts only when its result does not depend on the version of PHP.
 * A function is also analyzed apart for each key it is asked for, when the key picks an element of something that is not its own: a global variable, a superglobal, a static or a property. After `function conf($k) { global $conf; return $conf[$k]; }`, `conf('dir')` does not return what is in `$conf['name']`, and a finding names the parameter of the request, `$_POST["email"]`, not `$_POST[$name]`.
 * A variable with a known value becomes the constant, also as a key: `$row[$k]` with `$k = 'id'` is `$row['id']`, and a pattern of `preg_match()` kept in a variable is read.
-* `$$n` becomes the variable, or a read or write of one of several. When only the start is known, `${'f_' . $k} = $v` taints the variables whose names start with `f_`, and no other.
+* `$$n` becomes the variable, or a read or write of one of several. When only the start is known, `${'f_' . $k} = $v` taints the variables whose names start with `f_`, and no other. In the same way `$n = $sort . '_sort'; $$n = $v` taints the ones that end with `_sort`. A call to a function may change a global variable, and `$n` is then no longer known, unless it is a function of PHP that runs no code of the program, such as `strtolower()`.
 * `$fn($x)` with `$fn = 'intval'` becomes `intval($x)`.
 * `settype($x, 'integer')` becomes `$x = (int) $x`, and `gettype()` and `is_array()` of a known type are constants. In `get_var('start', 0)`, a function that converts a parameter of the request to the type of its default, the result is a number.
 

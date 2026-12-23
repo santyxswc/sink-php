@@ -20,7 +20,7 @@ import (
 	"github.com/santyxswc/sink-php/internal/ir"
 )
 
-// wildKey, with the start of the names when it is known, is the state entry for data spread into variables whose names
+// wildKey, with the pattern of the names when it is known, is the state entry for data spread into variables whose names
 // are not known: extract() and variable variables. Every variable read
 // includes it.
 const wildKey = "*"
@@ -625,9 +625,9 @@ func (a *analysis) cellOf(e *env, p ir.Place) cell {
 		if wild, ok := e.m[wildKey]; ok {
 			c = c.taint(wild.whole)
 		}
-		for _, prefix := range a.eng.prog.prefixes {
-			if strings.HasPrefix(p.Name, prefix) {
-				c = c.taint(e.m[wildKey+prefix].whole)
+		for _, pattern := range a.eng.prog.namePatterns {
+			if matches(pattern, p.Name) {
+				c = c.taint(e.m[wildKey+pattern].whole)
 			}
 		}
 	}
@@ -1063,7 +1063,7 @@ func (a *analysis) execute(e *env, in *ir.Instr) {
 
 	case ir.OpVarRead:
 		// The variable is not known: it may be any of the ones whose name
-		// starts as the one read.
+		// starts and ends as the one read.
 		var f fact
 		if names := namesOf(in); names != nil {
 			for _, p := range names {
@@ -1072,10 +1072,10 @@ func (a *analysis) execute(e *env, in *ir.Instr) {
 			a.setDst(e, in, f)
 			return
 		}
-		prefix := prefixOf(in)
+		pattern := patternOf(in)
 		keys := make([]string, 0, len(e.m))
 		for k := range e.m {
-			if name, isVar := strings.CutPrefix(k, "$"); isVar && strings.HasPrefix(name, prefix) || strings.HasPrefix(k, wildKey) && related(k[len(wildKey):], prefix) {
+			if name, isVar := strings.CutPrefix(k, "$"); isVar && matches(pattern, name) || strings.HasPrefix(k, wildKey) && related(k[len(wildKey):], pattern) {
 				keys = append(keys, k)
 			}
 		}
@@ -1103,13 +1103,10 @@ func (a *analysis) execute(e *env, in *ir.Instr) {
 		if in.Name == "extract" {
 			text = "spread into variables by `extract()`"
 		}
-		key := wildKey + prefixOf(in)
+		key := wildKey + patternOf(in)
 		e.set(key, e.m[key].taint(f.step(a.path, in.Span, text)))
 	}
 }
-
-// related reports whether two starts of names may be of the same name.
-func related(a, b string) bool { return strings.HasPrefix(a, b) || strings.HasPrefix(b, a) }
 
 // facts reads every operand of an instruction.
 func (a *analysis) facts(e *env, in *ir.Instr) []fact {

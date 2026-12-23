@@ -311,3 +311,45 @@ sanitizers:
   - id: php.pg-affected-rows
     function: pg_affected_rows
     removes: all
+
+  # A connection. Where it goes to and with which user are not part of what its
+  # queries return: the settings page of an installer would taint every row.
+  - id: php.pdo.connect
+    method: { class: PDO, name: __construct }
+    removes: all
+  - id: php.mysqli.connect
+    method: { class: mysqli, name: __construct }
+    removes: all
+  - id: php.mysqli-connect
+    function: mysqli_connect
+    removes: all
+  - id: php.mysql-connect
+    function: mysql_connect
+    removes: all
+  - id: php.mysql-pconnect
+    function: mysql_pconnect
+    removes: all
+  - id: php.pg-connect
+    function: pg_connect
+    removes: all
+  - id: php.pg-pconnect
+    function: pg_pconnect
+    removes: all
+  - id: php.sqlite3.open
+    method: { class: SQLite3, name: __construct }
+    removes: all
+  - id: php.oci-connect
+    function: oci_connect
+    removes: all
+  - id: php.sqlsrv-connect
+    function: sqlsrv_connect
+    removes: all
+  - id: php.odbc-connect
+    function: odbc_connect
+    removes: all
+  - id: php.adodb.connection
+    function: ADONewConnection
+    removes: all
+  - id: php.adodb.new-connection
+    function: NewADOConnection
+    removes: all

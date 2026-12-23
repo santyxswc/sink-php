@@ -523,8 +523,8 @@ at random, and each was read in the code along its trace. Nothing was run.
 | Sixth, seed 20261227, **two other projects again**: Kanboard 1.2.60 / phpBB 3.3.20 | after v1.0.0 | 25 / 0 | 25 (all) | 0 | 0 | 25 |
 | Seventh, seed 20261228, **two other projects again**: OpenEMR 8.6.0 / MyBB 1.8.41 | during v1.2.0 | 387 / 1542 | 30 + 30 | 1 | 1 | 58 |
 | None, OpenEMR / MyBB | v1.2.0, with the causes of the seventh sample fixed as marked below | 291 / 366 | | | | |
-| Eighth, seed 20261229, **two other projects again**: phpMyAdmin 5.2.3 / BookStack 26.12.1 | after v1.2.0 | 1050 / 7 | 30 + 7 (all) | 1 | 3 | 33 |
-| None, phpMyAdmin / BookStack | after v1.2.0, with the causes of the eighth sample fixed as marked below | 252 / 0 | | | | |
+| Eighth, seed 20261229, **two other projects again**: phpMyAdmin 5.2.3 / BookStack 26.12.1 | during v1.3.0 | 1050 / 7 | 30 + 7 (all) | 1 | 3 | 33 |
+| None, phpMyAdmin / BookStack | v1.3.0, with the causes of the eighth sample fixed as marked below | 252 / 0 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -644,17 +644,42 @@ The 95% interval goes from 0% to 14%. What the false positives had in common:
 
 | Cause in the eighth sample | State |
 |----------------------------|-------|
-| The function that escapes for SQL returns the text as it is when there is no connection to the database. No query can run then | Fixed after v1.2.0 |
-| The name of a table put between backticks, with the ones it has doubled | Fixed after v1.2.0 |
-| An element of the session is copied to itself, or its key is a setting of PHP or a property of the object, and it was taken for any element. 255 findings of phpMyAdmin | Fixed after v1.2.0 |
-| The method of an enum that gives one of its cases, the class asked to a container, `@inject` in a template, the column of `orderBy()`. The findings of BookStack | Fixed after v1.2.0 |
-| `http_build_query()` was not known to encode what it is given. Most of the findings of phpMyAdmin that end in the message of an SQL error | Fixed after v1.2.0 |
-| The keys of an array, given to a function that only joins its elements | Fixed after v1.2.0 |
+| The function that escapes for SQL returns the text as it is when there is no connection to the database. No query can run then | Fixed in v1.3.0 |
+| The name of a table put between backticks, with the ones it has doubled | Fixed in v1.3.0 |
+| An element of the session is copied to itself, or its key is a setting of PHP or a property of the object, and it was taken for any element. 255 findings of phpMyAdmin | Fixed in v1.3.0 |
+| The method of an enum that gives one of its cases, the class asked to a container, `@inject` in a template, the column of `orderBy()`. The findings of BookStack | Fixed in v1.3.0 |
+| `http_build_query()` was not known to encode what it is given. Most of the findings of phpMyAdmin that end in the message of an SQL error | Fixed in v1.3.0 |
+| The keys of an array, given to a function that only joins its elements | Fixed in v1.3.0 |
 
 With them fixed, 30 of the 33 false positives are gone, and the other four
 findings are still reported. phpMyAdmin goes from 1,050 findings on 56 lines to
 252 on 40. All its queries run on one line, which has most of them:
 `--format causes` says so.
+
+v1.3.0 is about large projects. What each of them gives with it and with the
+version before, as findings and the lines they are on:
+
+| Project | v1.2.0 | v1.3.0 |
+|---------|--------|--------|
+| phpMyAdmin 5.2.3 | 1,060 on 63 | 252 on 40 |
+| MantisBT | 692 on 331 | 90 on 37 |
+| osTicket 1.18.5 | 698 on 279 | 459 on 211 |
+| MyBB 1.8.41 | 366 on 146 | 303 on 114 |
+| Cacti 1.2.31 | 342 on 268 | 345 on 266 |
+| OpenEMR 8.6.0 | 291 on 122 | 290 on 125 |
+| Piwigo 16.5.0 | 320 on 48 | 379 on 48 |
+| FreshRSS 1.31.0 | 120 on 41 | 116 on 40 |
+| YOURLS | 76 on 36 | 75 on 35 |
+| Admidio 5.0.8 | 56 on 26 | 54 on 24 |
+| TorrentPier 2.8.8 | 36 on 11 | 34 on 11 |
+| BookStack 26.12.1 | 7 on 5 | 0 |
+| phpBB 3.3.20 | 34 on 34 | 34 on 34 |
+| Kanboard 1.2.60 | 7 on 4 | 7 on 4 |
+
+Piwigo has more because the tool now knows the class of the objects that a
+program keeps in global variables, and follows what goes through them. The
+tool was improved on all of these projects, so the table says how much noise
+is gone and not how precise it is on others: for that, see the samples.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

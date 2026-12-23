@@ -325,7 +325,11 @@ func (eng *Engine) analyze(u *unit) (out outcome) {
 			out = outcome{sum: u.sum, found: u.findings, calls: u.calls, coarse: u.coarse, notSolved: true}
 		}
 	}()
-	return newAnalysis(eng, u).run()
+	out = newAnalysis(eng, u).run()
+	if eng.prog.tests[u.file] {
+		eng.prog.fromTests(&out)
+	}
+	return out
 }
 
 // parallel runs a function for every index below n, on some goroutines.
@@ -408,7 +412,7 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 		if merged, grew := joinStates(u.exit, a.exit); grew {
 			u.exit, changed = merged, true
 		}
-		if merged, grew := joinStates(eng.globals, own(a.exit)); grew {
+		if merged, grew := joinStates(eng.globals, own(a.exit)); grew && !eng.prog.tests[u.file] {
 			eng.globals = merged
 			for _, reader := range sortedUnits(eng.globalReaders) {
 				push(reader)

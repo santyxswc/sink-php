@@ -840,8 +840,52 @@ func (l *lowerer) languageConstruct(name string, list *ts.Node, span ir.Span) (i
 		// that are not known here.
 		l.b.emit(ir.Instr{Op: ir.OpVarWrite, Name: "extract", Args: []ir.Value{ir.Null, args[0]}, Span: span})
 		return ir.Const{Kind: ir.ConstInt, Text: "0"}, true
+
+	case "func_get_args", "func_get_arg":
+		if l.b.fn.Kind == ir.FuncMain {
+			return nil, false
+		}
+		all := ir.Instr{Op: ir.OpArray, Span: span}
+		rest := l.restOfArguments()
+		for _, p := range l.b.fn.Params {
+			var key ir.Value
+			if p.Variadic {
+				key = ir.SpreadKey
+			}
+			all.Keys, all.Args = append(all.Keys, key), append(all.Args, ir.Var(p.Name))
+		}
+		if name == "func_get_args" {
+			return l.emitTemp(all), true
+		}
+		args, _, _ := l.arguments(list)
+		if len(args) == 0 {
+			return ir.Null, true
+		}
+		if c, ok := args[0].(ir.Const); ok && c.Kind == ir.ConstInt {
+			i, err := strconv.Atoi(c.Text)
+			switch {
+			case err == nil && i < len(l.b.fn.Params)-1:
+				return ir.Var(l.b.fn.Params[i].Name), true
+			case err == nil:
+				key := ir.Const{Kind: ir.ConstInt, Text: strconv.Itoa(i - len(l.b.fn.Params) + 1)}
+				return ir.Var(rest).With(ir.Accessor{Kind: ir.AccIndex, Key: key}), true
+			}
+		}
+		return l.emitTemp(all).With(ir.Accessor{Kind: ir.AccIndex, Key: args[0]}), true
 	}
 	return nil, false
+}
+
+// restOfArguments returns the variadic parameter of the function. One that
+// has none and calls func_get_args() gets one, with a name that no variable
+// of PHP can have: it takes the arguments past the last parameter.
+func (l *lowerer) restOfArguments() string {
+	fn := l.b.fn
+	if n := len(fn.Params); n > 0 && fn.Params[n-1].Variadic {
+		return fn.Params[n-1].Name
+	}
+	fn.Params = append(fn.Params, ir.Param{Name: "func_get_args()", Variadic: true})
+	return "func_get_args()"
 }
 
 func (l *lowerer) methodCall(n *ts.Node) ir.Value {

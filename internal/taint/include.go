@@ -242,7 +242,9 @@ func (a *analysis) include(e *env, in *ir.Instr) {
 		}
 		if a.report {
 			for k := range t.exit {
-				a.written[k] = true
+				if !a.written[k] {
+					a.written[k], a.filled[k] = true, t.filled[k]
+				}
 			}
 		}
 	}
@@ -390,10 +392,13 @@ func (a *analysis) takeBack(exit state) state {
 }
 
 // own returns the part of a state whose taint did not come in through an
-// include.
-func own(st state) state {
+// include, without the variables that only calls fill.
+func own(st state, filled map[string]bool) state {
 	out := make(state, len(st))
 	for k, c := range st {
+		if filled[k] {
+			continue
+		}
 		c = c.mapFacts(func(f fact) fact {
 			var kept fact
 			for _, it := range f {
@@ -426,6 +431,51 @@ func (a *analysis) findWrites() {
 				a.written[wildKey+prefixOf(in)] = true
 			case in.Dst != nil && named(*in.Dst):
 				a.written[a.key(*in.Dst)] = true
+			}
+		}
+	}
+	for _, blk := range a.fn.Blocks {
+		for i := range blk.Instrs {
+			if in := &blk.Instrs[i]; in.Op == ir.OpCall {
+				a.findFilled(in)
+			}
+		}
+	}
+}
+
+// findFilled adds the variables that a call may change without assigning them:
+// the object of a method, and what is passed by reference. The script that
+// includes this one gets them back. The store of the global variables does
+// not: every function that uses a shared object, as the one that keeps the
+// templates, would read what any script passed to one of its methods.
+func (a *analysis) findFilled(in *ir.Instr) {
+	note := func(v ir.Value) {
+		if p, ok := v.(ir.Place); ok && named(p) {
+			if key := a.key(p); !a.written[key] {
+				a.written[key], a.filled[key] = true, true
+			}
+		}
+	}
+	if in.Call.Kind == ir.CallMethod {
+		note(in.Call.Receiver)
+	}
+	for _, t := range a.u.callees[in] {
+		for j, v := range in.Args {
+			for _, p := range bind(t.fn, in.Call, j) {
+				if t.fn.Params[p].ByRef {
+					note(v)
+				}
+			}
+		}
+	}
+	k, _ := a.callee(in.Call)
+	for _, fl := range a.eng.flows[k] {
+		if fl.To.Kind != PosArg {
+			continue
+		}
+		for _, j := range argsAt(in, fl.To.Index, "") {
+			if j < len(in.Args) {
+				note(in.Args[j])
 			}
 		}
 	}

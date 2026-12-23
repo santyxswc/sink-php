@@ -322,6 +322,7 @@ An unqualified function name follows PHP's fallback. If the name was imported wi
 | `compact('a', 'b')` | `t = array("a" => $a, "b" => $b)`, when every argument is a non-empty string literal. |
 | `compact($names)` | `t = var-read(null, $names)`. |
 | `extract($arr)` | `var-write extract(null, $arr)`. The value of the expression is `0`. |
+| `func_get_args()` | `t = array($a, $b, ...$rest)`, with every parameter. A function without a variadic parameter gets one for it, named `func_get_args()`, which takes the arguments past the last one. `func_get_arg(1)` is the parameter or the element at that position. |
 
 An argument is lowered as a value. Whether the callee takes it by reference is not recorded in the call.
 
@@ -1385,6 +1386,8 @@ view.php:2:1: Untrusted data from `$_GET["t"]` reaches `echo` [php/reflected-xss
 ```
 
 The finding is at the sink, in `view.php`; the first trace step is in `index.php`.
+
+A script also hands back what a call changes in a variable that it does not assign: the object in `$lang->set($_GET['l'])`, or what is passed by reference. Only the script that includes it sees that. The store of the global variables does not get it, because every function that uses a shared object would then read what any script passed to one of its methods.
 
 **Checks.** What the including code has checked before the include is still checked after it, unless the file, or one that it includes, writes to the variable.
 

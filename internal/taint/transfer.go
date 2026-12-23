@@ -66,7 +66,7 @@ type analysis struct {
 	starts     map[int]string    // what the texts put together here start with, by temporary (see keyStart)
 	valueKinds map[cellID]string // the type of what only ever holds one
 	tempKeys   []string
-	shortLived [][]string // for each block, the temporaries that are not read after it (see shortLived)
+	shortLived [][]string // for each block, the temporaries and merge locals that are not read after it (see shortLived)
 	mergeKeys  []string
 
 	// report is set for the pass that runs after the fixpoint: only then
@@ -114,9 +114,9 @@ func newAnalysis(eng *Engine, u *unit) *analysis {
 		filled:    map[string]bool{},
 	}
 	a.inferTypes()
-	a.shortLived = a.drops()
 	a.findChanges()
 	a.findGuards()
+	a.shortLived = a.drops()
 	if u.fn.Kind == ir.FuncMain {
 		a.findWrites()
 	}

@@ -145,7 +145,7 @@ func (a *analysis) propertyFact(e *env, recv ir.Value, flat fact, prop string, s
 	if a.objectSource(q) != 0 {
 		return flat
 	}
-	return a.guarded(e, p, a.readRaw(e, q, span, false))
+	return a.guarded(e, p, a.readRaw(e, q, span, readAll))
 }
 
 // driverMethods are methods that the database classes of PHP have too. When
@@ -253,7 +253,11 @@ func (a *analysis) takeObject(e *env, src ir.Place, span ir.Span) (cell, bool) {
 	out := cell{whole: whole}
 	for _, prop := range sortedKeys(props) {
 		// The keys of an array inside are a field of their own.
-		if f := a.readRaw(e, property(src, prop), span, !strings.HasSuffix(prop, anyKey)); !covers(whole, f) {
+		how := readAsText
+		if strings.HasSuffix(prop, anyKey) {
+			how = readAll
+		}
+		if f := a.readRaw(e, property(src, prop), span, how); !covers(whole, f) {
 			out = out.withField(prop, f, true)
 		}
 	}

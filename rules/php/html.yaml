@@ -68,3 +68,15 @@ sanitizers:
   - id: php.rawurlencode
     function: rawurlencode
     removes: [html]
+  # It encodes the names too.
+  - id: php.http-build-query
+    function: http_build_query
+    from: arg[0]
+    removes: [html]
+
+  # phpmyadmin/sql-parser: the piece of the query that it could not read, in the
+  # text of the error, goes through htmlspecialchars().
+  - id: php.sql-parser.error-format
+    method: { class: PhpMyAdmin\SqlParser\Utils\Error, name: format }
+    from: arg[0]
+    removes: [html]

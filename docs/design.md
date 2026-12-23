@@ -1031,6 +1031,8 @@ The trace of a finding that crosses a call has no step for the placement.
 
 **Names between backticks.** `` "SELECT * FROM `" . str_replace('`', '``', $table) . "`" `` is how MySQL quotes the name of a table. A backslash means nothing there, so a name whose backticks were doubled, or taken out, cannot end before the last one. It is clean for SQL when both backticks are written next to it in the same text, and nowhere else (`quotedName` in `internal/taint/quote.go`). The quotes may be in variables, as long as their value is known.
 
+**Keys that stay behind.** `array_map('esc', $_GET['ids'])` escapes the elements of an array and leaves its keys, which are request data too. A text made of the array, or `implode()`, holds none of them. The same goes for a function that does no more than that with its parameter, or only hands it to one that does not: what it is given counts without its keys (`internal/taint/textual.go`). `array_keys()`, a loop over the keys, `serialize()` or `http_build_query()` let them out.
+
 **Escaping without a connection.** `if (!$this->db) { return $text; } return $this->db->real_escape_string($text);` returns the text as it is when there is no connection. No query runs then, so that branch is left out before the analysis (`internal/taint/connection.go`). All of this must hold:
 
 * The branch only returns a parameter that the function does not change, and is taken when a place is missing: `!$x`, `$x === null`, `!isset($x)`, `is_null($x)`, `empty($x)`.

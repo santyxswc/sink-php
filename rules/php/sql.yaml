@@ -242,6 +242,10 @@ sanitizers:
   - id: php.pg-escape-literal
     function: pg_escape_literal
     removes: [sql]
+  # The quotes of a name are part of what it returns.
+  - id: php.pg-escape-identifier
+    function: pg_escape_identifier
+    removes: [sql]
   - id: php.sqlite-escape-string
     function: sqlite_escape_string
     from: arg[0]

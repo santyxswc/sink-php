@@ -273,6 +273,7 @@ func (eng *Engine) run() {
 	eng.findMakers()
 	eng.findCovered()
 	eng.findDeadEnds()
+	eng.findTextual()
 	eng.findSpellings()
 	eng.order.build(eng.prog)
 	eng.liftSources()

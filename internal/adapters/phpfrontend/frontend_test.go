@@ -99,6 +99,7 @@ func FuzzAnalyze(f *testing.F) {
 	seeds := []string{
 		"",
 		`<?php echo $_GET['q'];`,
+		"<?php $a[\"\\0*\\0k\"]['b'] = $_GET['q']; echo $a[\"\\0*\\0k\"]['b']; $o->{\"\\x01\"} = $a; $_SESSION[\"\\0\" . $i]['c'] = $o; echo $_SESSION[\"\\x03\"];",
 		`<p><?= $_POST['a'] ?? '' ?></p>`,
 		"<?php echo <<<EOT\n{$_GET['q']}\nEOT;\n",
 		`<?php echo "a $_GET[q] {$_COOKIE['c']}" . $_REQUEST['r'];`,

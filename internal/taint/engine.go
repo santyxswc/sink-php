@@ -286,7 +286,7 @@ func (eng *Engine) run() {
 		outcomes := make([]outcome, len(ready))
 		parallel(eng.workers, len(ready), func(i int) {
 			if eng.ctx.Err() == nil {
-				outcomes[i] = newAnalysis(eng, ready[i]).run()
+				outcomes[i] = eng.analyze(ready[i])
 			}
 		})
 		if eng.ctx.Err() != nil {
@@ -314,6 +314,18 @@ func (eng *Engine) run() {
 			eng.stats.NotSolved++
 		}
 	}
+}
+
+// analyze runs the analysis of one unit. A fault of the analyzer costs the
+// findings of that function and not those of the whole program; it counts as
+// an analysis that was cut short, which the user is told.
+func (eng *Engine) analyze(u *unit) (out outcome) {
+	defer func() {
+		if recover() != nil {
+			out = outcome{sum: u.sum, found: u.findings, calls: u.calls, coarse: u.coarse, notSolved: true}
+		}
+	}()
+	return newAnalysis(eng, u).run()
 }
 
 // parallel runs a function for every index below n, on some goroutines.

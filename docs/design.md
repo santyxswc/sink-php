@@ -1456,6 +1456,27 @@ use.php:6:1: Untrusted data from `$_POST["id"]` reaches `mysqli_query()` [php/sq
 
 The store only grows, and the units that read it are analyzed again when it does. Unlike a variable, it has no bound on the elements it tells apart: an application keeps many values in its session, and one of them must not taint the rest. When a key is put together and its start is known, as in `$_SESSION['page_' . $id]` or `sprintf('page_%d', $id)`, the entry is kept under that start. It is read by the keys that start so and by the ones that are not known, and not by `$_SESSION['user']`.
 
+**Keys from somewhere else.** Large applications give the key to a helper, often inside an array of options:
+
+```php
+function store($filters, $prefix) {
+    foreach ($filters as $name => $options) {
+        $key = isset($options['session']) ? $options['session'] : $prefix . '_' . $name;
+        $_SESSION[$key] = $_GET[$name];
+    }
+}
+store(['page' => ['default' => 1]], 'list');
+```
+
+Taken for any key, that write would reach `$_SESSION['user']`. So the texts that the program gives to such a key are looked for (`internal/taint/spelling.go`), going back from it through assignments, concatenations, loops, the elements of arrays, what functions return and the arguments of every call. The search asks for a path of steps, here "the element `session` of any element of `$filters`", and does not follow the order of the code: every assignment of a variable counts. In the example the only key is `list_page`. A text that is put together in a loop counts as the start of a key.
+
+The key is any key, as before, when something on the way is not known: it comes from the request, a property, a global that a function writes or a variable passed by reference, or the function may be called in a way that is not seen. More than 256 texts are any key too. Two things are left out on purpose, and may hide a key:
+
+* **What a plugin adds.** `$filters = $plugin($filters)`, where the function is not in the program, is taken to return what it was given.
+* **Classes that the program never names.** The calls inside their methods do not count: they are there for other programs.
+
+The same search finds the variables that `$$name = $v` may write in an included file, but only to answer these questions.
+
 **What a function keeps.** `function remember($v) { $_SESSION['v'] = $v; }` keeps whatever its callers give it. The summary of the function has a list of deposits (`internal/taint/deposit.go`): an input, the element of the session or the column of the table where it ends, and the kinds that are left. Each call puts there what it passes, and a caller that only passes on its own parameter gets the deposit in its own summary. At most 128 deposits are kept for one function (`maxDeposits`).
 
 Its limits:

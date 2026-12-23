@@ -365,25 +365,9 @@ func (eng *Engine) findCovered() {
 	if len(some) == 0 {
 		return
 	}
-	named, dynamic, dispatchers := eng.unseen()
+	unseen := eng.unseenCalls()
 	for _, u := range some {
-		name := normName(methodName(u.fn))
-		if u.fn.Kind != ir.FuncMethod {
-			name = normName(u.fn.Name)
-		}
-		if named[name] || u.fn.Kind == ir.FuncMethod && dynamic[name] {
-			u.covered = false
-		}
-		if class := normName(u.fn.Class); u.fn.Kind == ir.FuncMethod && u.covered {
-			for by, given := range dispatchers {
-				if given < required(u.fn) {
-					continue
-				}
-				if by == class || slices.Contains(eng.prog.ancestorsOf(by), class) || slices.Contains(eng.prog.ancestorsOf(class), by) {
-					u.covered = false
-				}
-			}
-		}
+		u.covered = !unseen(u)
 	}
 	// A call from a function that is analyzed for any argument may give any
 	// argument too.
@@ -401,6 +385,34 @@ func (eng *Engine) findCovered() {
 				}
 			}
 		}
+	}
+}
+
+// unseenCalls returns a function that tells whether a function of the program
+// may be called in a way that is not seen.
+func (eng *Engine) unseenCalls() func(*unit) bool {
+	named, dynamic, dispatchers := eng.unseen()
+	return func(u *unit) bool {
+		if u.base != nil {
+			return false // a variant is for the calls that ask for it
+		}
+		name := normName(methodName(u.fn))
+		if u.fn.Kind != ir.FuncMethod {
+			name = normName(u.fn.Name)
+		}
+		if named[name] || u.fn.Kind == ir.FuncMethod && (dynamic[name] || strings.HasPrefix(name, "__")) {
+			return true
+		}
+		if u.fn.Kind != ir.FuncMethod {
+			return false
+		}
+		class := normName(u.fn.Class)
+		for by, given := range dispatchers {
+			if given >= required(u.fn) && (by == class || slices.Contains(eng.prog.ancestorsOf(by), class) || slices.Contains(eng.prog.ancestorsOf(class), by)) {
+				return true
+			}
+		}
+		return false
 	}
 }
 

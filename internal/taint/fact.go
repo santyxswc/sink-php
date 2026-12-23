@@ -400,6 +400,25 @@ func (c cell) withoutKeys() cell {
 	return c
 }
 
+// withoutElements returns the cell without the elements of the array that a
+// field holds, or that the value itself is when the name is empty.
+func (c cell) withoutElements(name string) cell {
+	isElement := func(ff fieldFact) bool {
+		rest := ff.name
+		if name != "" {
+			if related, deeper := overlaps(ff.name, name); !related || !deeper {
+				return false
+			}
+			rest = below(rest, depth(name))
+		}
+		return strings.HasPrefix(rest, "[")
+	}
+	if slices.ContainsFunc(c.fields, isElement) {
+		c.fields = slices.DeleteFunc(slices.Clone(c.fields), isElement)
+	}
+	return c
+}
+
 // entry returns the field with a name, or nil.
 func (c cell) entry(name string) *fieldFact {
 	for i := range c.fields {

@@ -115,6 +115,9 @@ func newAnalysis(eng *Engine, u *unit) *analysis {
 	}
 	a.inferTypes()
 	a.findChanges()
+	if eng.prog.textArrays {
+		a.valueKinds = a.kindsOf()
+	}
 	a.findGuards()
 	a.shortLived = a.drops()
 	if u.fn.Kind == ir.FuncMain {
@@ -661,8 +664,8 @@ func (a *analysis) read(e *env, v ir.Value, span ir.Span) fact {
 }
 
 // readText is read for a value that is turned into text. The text of an array
-// is "Array", so its keys do not get there. Its elements do not either, but a
-// value that is not known to be an array may be one that converts itself.
+// is "Array", so its keys do not get there, and its elements do not either
+// unless it may be an object that converts itself (see program.textArrays).
 func (a *analysis) readText(e *env, v ir.Value, span ir.Span) fact {
 	p, ok := v.(ir.Place)
 	if !ok {
@@ -695,6 +698,11 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 	c := a.cellOf(e, p)
 	if text {
 		c = c.withoutKeys()
+		if name, _ := fieldPath(p.Path); !a.eng.prog.textArrays || len(p.Path) == 0 && a.valueKinds[idOf(p)] == "array" {
+			if name != "" || len(p.Path) == 0 {
+				c = c.withoutElements(name)
+			}
+		}
 	}
 	var back fact // read back from a store, already under the name asked for
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {

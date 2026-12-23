@@ -27,9 +27,30 @@ func TestSessionKeys(t *testing.T) {
 		{"another one inside", "$_SESSION['q' . $id]['name'] = $_GET['a'];\necho $_SESSION['q1']['size'];", nil},
 		{"all of it", "$_SESSION['q' . $id]['name'] = $_GET['a'];\nprint_r($_SESSION);", yes},
 		{"in a variable", "$k = 'page_' . $id; $_SESSION[$k] = $_GET['a'];\necho $_SESSION['user'];", nil},
+		{"with a setting of PHP", "function f() { $_SESSION['user'] = $_GET['a']; }\n$k = ini_get('session.upload_progress.prefix') . $id; echo $_SESSION[$k];", nil},
+		{"with a setting that is not known", "$_SESSION['user'] = $_GET['a'];\n$k = ini_get('my.prefix') . $id; echo $_SESSION[$k];", yes},
 		{"with sprintf", "$k = sprintf('page_%s', $id); $_SESSION[$k] = $_GET['a'];\necho $_SESSION['user'];", nil},
 		{"with sprintf, the same", "$k = sprintf('page_%s', $id); $_SESSION[$k] = $_GET['a'];\necho $_SESSION['page_1'];", yes},
 		{"with sprintf, from the first letter", "$k = sprintf('%s_page', $id); $_SESSION[$k] = $_GET['a'];\necho $_SESSION['user'];", yes},
+	})
+}
+
+// TestPropertyAsKey covers a key of the session that an object keeps.
+func TestPropertyAsKey(t *testing.T) {
+	yes := []string{at(4, xss)}
+	class := func(construct, more string) string {
+		return "function f() { $_SESSION['user'] = $_GET['a']; }\nclass A { private $id; function __construct($n) { " + construct + " } " + more + " function show() {\necho $_SESSION[$this->id]; } }"
+	}
+	run(t, []testCase{
+		{"the start is known", class("$this->id = 'conf' . $n;", ""), nil},
+		{"the start is the same", class("$this->id = 'us' . $n;", ""), yes},
+		{"it is not known", class("$this->id = $n;", ""), yes},
+		{"another method changes it", class("$this->id = 'conf' . $n;", "function name($n) { $this->id = $n; }"), yes},
+		{"by reference", class("$this->id = 'conf' . $n;", "function name() { preg_match('/x/', 'x', $this->id); }"), yes},
+		{"the constructor does not give it", class("", "function name() { $this->id = 'conf'; }"), yes},
+		{"another class has one", class("$this->id = 'conf' . $n;", "") + " class B { function __construct($n) { $this->id = $n; } }", nil},
+		{"of an object of another class", class("$this->id = 'conf' . $n;", "") + " class B {} function g($n) { $b = new B; $b->id = $n; }", nil},
+		{"other code changes it", class("$this->id = 'conf' . $n;", "") + " function g($a, $n) { $a->id = $n; }", yes},
 	})
 }
 

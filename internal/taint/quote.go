@@ -403,11 +403,13 @@ func (a *analysis) lastValue(use *ir.Instr, p ir.Place) *ir.Instr {
 	for _, blk := range a.fn.Blocks {
 		end := len(blk.Instrs)
 		if !p.IsTemp() {
-			for end = 0; end < len(blk.Instrs) && &blk.Instrs[end] != use; end++ {
+			for end > 0 && &blk.Instrs[end-1] != use {
+				end--
 			}
-			if end == len(blk.Instrs) {
+			if end == 0 {
 				continue
 			}
+			end--
 		}
 		for i := end - 1; i >= 0; i-- {
 			in := &blk.Instrs[i]

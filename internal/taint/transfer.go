@@ -897,8 +897,8 @@ func (a *analysis) storedNames(path []ir.Accessor) []string {
 // spelled returns the names of the elements that a computed key may select, or
 // none when it may be any (see spelling.go).
 func (a *analysis) spelled(acc ir.Accessor) []string {
-	if key, ok := acc.Key.(ir.Place); ok && acc.Kind == ir.AccIndex && len(key.Path) == 0 {
-		return a.u.spelled[idOf(key)]
+	if key, ok := acc.Key.(ir.Place); ok && acc.Kind == ir.AccIndex && (len(key.Path) == 0 || ownProperty(key) != "") {
+		return a.u.spelled[keyID(key)]
 	}
 	return nil
 }

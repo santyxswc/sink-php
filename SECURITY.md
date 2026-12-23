@@ -10,7 +10,7 @@ This is a personal project maintained on a best-effort basis. You will get an ac
 
 ## Supported versions
 
-sink-php is pre-1.0. Only the latest release, and the current `main` branch, receive security fixes.
+Only the latest release, and the current `main` branch, receive security fixes.
 
 ## Scope
 

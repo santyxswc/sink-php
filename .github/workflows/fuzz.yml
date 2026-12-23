@@ -29,7 +29,11 @@ jobs:
             package: ./internal/adapters/phpfrontend
           - target: FuzzLoad
             package: ./internal/adapters/rules
-          - target: FuzzHarmlessPattern
+          - target: FuzzLetThrough
+            package: ./internal/taint
+          - target: FuzzLeftBy
+            package: ./internal/taint
+          - target: FuzzHarmfulGroups
             package: ./internal/taint
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,4 +48,7 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         # A failure prints the input that caused it, with the command to
         # run it again.
-        run: go test "${PACKAGE}" -run '^$' -fuzz "^${TARGET}\$" -fuzztime 5m
+        # A name that is not a test would pass without doing anything.
+        run: |
+          go test "${PACKAGE}" -list "^${TARGET}\$" | grep -qx "${TARGET}"
+          go test "${PACKAGE}" -run '^$' -fuzz "^${TARGET}\$" -fuzztime 5m

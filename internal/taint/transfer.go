@@ -571,15 +571,15 @@ func fieldName(acc ir.Accessor) (string, bool) {
 	switch acc.Kind {
 	case ir.AccProp:
 		if acc.Name != "" {
-			return "->" + acc.Name, true
+			return "->" + plainText(acc.Name), true
 		}
 	case ir.AccStaticProp:
 		if acc.Name != "" {
-			return "::" + acc.Name, true
+			return "::" + plainText(acc.Name), true
 		}
 	case ir.AccIndex:
 		if c, ok := acc.Key.(ir.Const); ok && (c.Kind == ir.ConstString || c.Kind == ir.ConstInt) {
-			return "[" + c.Text, true
+			return "[" + plainText(c.Text), true
 		}
 		if acc.Key == ir.SpreadKey {
 			return anyKey, false
@@ -817,7 +817,7 @@ func storedName(path []ir.Accessor) string {
 		switch {
 		case part != anyElement && part != anyKey:
 		case part == anyElement && path[i].Kind == ir.AccIndex && path[i].Name != "":
-			parts[i] = "[" + path[i].Name + startOnly
+			parts[i] = "[" + plainText(path[i].Name) + startOnly
 		default:
 			return strings.Join(parts[:i], nested)
 		}
@@ -1158,10 +1158,10 @@ func (a *analysis) array(e *env, in *ir.Instr) {
 		case k == nil:
 			c = c.withField(anyElement, f, true)
 		case isConst && kc.Kind == ir.ConstString:
-			c = c.withField("["+kc.Text, f, true)
+			c = c.withField("["+plainText(kc.Text), f, true)
 		case isConst && kc.Kind == ir.ConstInt:
 			numbered = false // the next positional element follows this key
-			c = c.withField("["+kc.Text, f, true)
+			c = c.withField("["+plainText(kc.Text), f, true)
 		default:
 			numbered = false
 			if renames(k) {

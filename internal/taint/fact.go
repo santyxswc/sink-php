@@ -317,6 +317,25 @@ const (
 	anyKey     = "[\x02" // the keys of an array that are only known at run time
 )
 
+// plainText returns the text of a key or of a property without the characters
+// that the names of fields give a meaning to. PHP code does use them: the
+// private properties of an object that is turned into an array are under keys
+// such as "\x00*\x00name".
+func plainText(s string) string {
+	if strings.IndexFunc(s, isMark) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if isMark(r) {
+			return 0x2400 + r // the picture of the character
+		}
+		return r
+	}, s)
+}
+
+// isMark reports whether a character has a meaning in the name of a field.
+func isMark(r rune) bool { return r <= '\x03' }
+
 // maxDepth is how many steps of a path the analysis tells apart:
 // $this->page->options['title'] has three. What is deeper adds to the last.
 const maxDepth = 3

@@ -243,6 +243,7 @@ type outcome struct {
 	closures    map[int]state
 	entries     map[*unit]state
 	exit        state
+	filled      map[string]bool
 	kept        map[string]*kept
 	calls       int
 	notSolved   bool
@@ -404,7 +405,8 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 		if merged, grew := joinStates(u.exit, a.exit); grew {
 			u.exit, changed = merged, true
 		}
-		if merged, grew := joinStates(eng.globals, own(a.exit)); grew && !eng.prog.tests[u.file] {
+		u.filled = a.filled
+		if merged, grew := joinStates(eng.globals, own(a.exit, a.filled)); grew && !eng.prog.tests[u.file] {
 			eng.globals = merged
 			for _, reader := range sortedUnits(eng.globalReaders) {
 				push(reader)

@@ -87,6 +87,7 @@ type analysis struct {
 	concats map[int]*ir.Instr // temporaries built by concatenation, for include paths
 	views   map[int][]*unit   // temporaries that hold a rendered template, with the template files
 	written map[string]bool   // top-level code: the variables it assigns
+	filled  map[string]bool   // those of them that only calls change (see findFilled)
 
 	refine        map[int][]refinement    // what the branch at the end of a block says, by block
 	lifts         map[string]Kinds        // what was done to the request variables here (see lift.go)
@@ -110,6 +111,7 @@ func newAnalysis(eng *Engine, u *unit) *analysis {
 		entries:   map[*unit]state{},
 		views:     map[int][]*unit{},
 		written:   map[string]bool{},
+		filled:    map[string]bool{},
 	}
 	a.inferTypes()
 	a.shortLived = a.drops()
@@ -153,7 +155,7 @@ func (a *analysis) run() outcome {
 		}
 	}
 	return outcome{
-		sum: sum, coarse: coarse, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, kept: a.kept,
+		sum: sum, coarse: coarse, found: a.found, closures: a.closures, entries: a.entries, exit: a.exit, filled: a.filled, kept: a.kept,
 		calls: a.calls, notSolved: err != nil, readsStore: a.readsStore, readsGlobal: a.readsGlobal,
 	}
 }

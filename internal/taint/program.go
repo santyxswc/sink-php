@@ -98,6 +98,9 @@ type unit struct {
 	// exit is the state of the variables when the top-level code of a file
 	// ends, which is what the code that includes the file sees next.
 	exit state
+
+	// filled has the variables in exit that only calls change.
+	filled map[string]bool
 }
 
 // classInfo is one declaration of a class.

@@ -152,70 +152,78 @@ func (l *lifter) enter() {
 		return u
 	}
 	type site struct {
-		from *unit
-		in   *ir.Instr
+		to *unit
+		in *ir.Instr
 	}
-	sites, targets := map[*unit][]site{}, map[*unit][]*unit{}
+	sites, called := map[*unit][]site{}, map[*unit]bool{} // by the unit that calls
+	add := func(from, to *unit, in *ir.Instr) {
+		sites[from] = append(sites[from], site{to, in})
+		called[to] = true
+	}
 	for _, u := range l.eng.prog.units {
 		for in, found := range u.callees {
 			for _, t := range found {
-				sites[t] = append(sites[t], site{u, in})
-				targets[u] = append(targets[u], t)
+				add(u, t, in)
 				if b := base(t); b != t {
-					sites[b] = append(sites[b], site{u, in})
-					targets[u] = append(targets[u], b)
+					add(u, b, in)
 				}
 			}
 		}
 	}
-	for from, found := range l.wide() {
+	for in, found := range l.wide() {
 		for _, t := range found.targets {
-			sites[t] = append(sites[t], site{found.by, from})
-			targets[found.by] = append(targets[found.by], t)
+			add(found.by, t, in)
 		}
 	}
+	var alone []*unit
 	for _, u := range l.eng.prog.units {
-		if main := l.eng.prog.byFile[u.file][0]; len(sites[u]) == 0 && main != nil && main != u {
-			sites[u] = append(sites[u], site{from: main})
-			targets[main] = append(targets[main], u)
+		if !called[u] {
+			alone = append(alone, u)
 		}
 	}
 	// Everything holds until a way in says otherwise. What no way in
 	// reaches is given nothing at the end.
-	entries, known := map[*unit]map[string]Kinds{}, map[*unit]bool{}
+	entries, known, waits := map[*unit]map[string]Kinds{}, map[*unit]bool{}, map[*unit]bool{}
 	var todo []*unit
-	for _, u := range l.eng.prog.units {
-		if len(sites[u]) == 0 {
-			entries[u], known[u] = map[string]Kinds{}, true
-			todo = append(todo, u)
+	for _, u := range alone {
+		if main := l.eng.prog.byFile[u.file][0]; main != nil && main != u {
+			add(main, u, nil)
+			continue
 		}
+		known[u] = true
+		todo = append(todo, u)
 	}
+	// What a way in gives only gets less, so each one is taken again when
+	// the unit it is in changed, and the others stay as they were.
 	for len(todo) > 0 {
-		u := todo[len(todo)-1]
-		todo = todo[:len(todo)-1]
-		for _, t := range targets[u] {
-			var entry map[string]Kinds
-			first := true
-			for _, s := range sites[t] {
-				if !known[s.from] {
-					continue
-				}
-				at := l.at(s.from, s.in, entries[s.from])
-				if first {
-					entry, first = at, false
-					continue
-				}
+		u := todo[0]
+		todo = todo[1:]
+		waits[u] = false
+		at := map[*ir.Instr]map[string]Kinds{}
+		for _, s := range sites[u] {
+			given, done := at[s.in]
+			if !done {
+				given = l.at(u, s.in, entries[u])
+				at[s.in] = given
+			}
+			less := !known[s.to]
+			if less {
+				entries[s.to], known[s.to] = maps.Clone(given), true
+			} else {
+				entry := entries[s.to]
 				for name, k := range entry {
-					if k &= at[name]; k == 0 {
+					if shared := k & given[name]; shared == 0 {
 						delete(entry, name)
-					} else {
-						entry[name] = k
+						less = true
+					} else if shared != k {
+						entry[name] = shared
+						less = true
 					}
 				}
 			}
-			if !known[t] || !maps.Equal(entries[t], entry) {
-				entries[t], known[t] = entry, true
-				todo = append(todo, t)
+			if less && !waits[s.to] {
+				waits[s.to] = true
+				todo = append(todo, s.to)
 			}
 		}
 	}
@@ -265,7 +273,7 @@ func (l *lifter) wide() map[*ir.Instr]wideInclude {
 // its unit starts.
 func (l *lifter) at(u *unit, in *ir.Instr, entry map[string]Kinds) map[string]Kinds {
 	if u.lift == nil || u.lift.sites[in] == nil {
-		return maps.Clone(entry)
+		return entry
 	}
 	return u.lift.sites[in].given(entry)
 }

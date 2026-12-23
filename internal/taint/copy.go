@@ -135,7 +135,22 @@ func (a *analysis) findLoops() {
 // samePlace reports whether a value is a place.
 func samePlace(v ir.Value, p ir.Place) bool {
 	q, ok := v.(ir.Place)
-	return ok && q.Root == p.Root && q.ID == p.ID && q.String() == p.String()
+	return ok && q.Root == p.Root && q.ID == p.ID && q.Name == p.Name && slices.EqualFunc(q.Path, p.Path, sameAccessor)
+}
+
+// sameAccessor reports whether two steps of a path are written the same.
+func sameAccessor(a, b ir.Accessor) bool {
+	if a.Kind != b.Kind || a.Kind != ir.AccIndex && a.Name != b.Name {
+		return false
+	}
+	switch k := a.Key.(type) {
+	case ir.Const:
+		other, ok := b.Key.(ir.Const)
+		return ok && k.Kind == other.Kind && k.Text == other.Text
+	case ir.Place:
+		return samePlace(b.Key, k)
+	}
+	return b.Key == nil
 }
 
 // takes reports whether a block starts an iteration with the variable of a

@@ -143,6 +143,7 @@ type program struct {
 
 	refs         references      // the arguments that calls may change
 	globals      map[string]bool // the global variables that functions write
+	textArrays   bool            // a class can be used both as an array and as text
 	anyGlobal    bool            // a function may write any of them
 	namePatterns []string        // the patterns of the names variables are written by
 }
@@ -221,11 +222,23 @@ func newProgram(files []*ir.File, workers int) *program {
 			p.heirs[from] = append(p.heirs[from], class)
 		}
 	}
+	p.textArrays = slices.ContainsFunc(sortedKeys(p.ancestors), p.isTextArray)
 	p.findOpaque()
 	p.findPropertyClasses()
 	p.findNamed(files)
 	p.prepare(workers)
 	return p
+}
+
+// isTextArray reports whether the objects of a class can be used both as an
+// array and as text.
+func (p *program) isTextArray(class string) bool {
+	if len(p.findMethod(class, "__tostring")) == 0 {
+		return false
+	}
+	return len(p.findMethod(class, "offsetget")) > 0 || slices.ContainsFunc(p.ancestorsOf(class), func(name string) bool {
+		return name == "arrayaccess" || name == "arrayobject" || name == "arrayiterator" || name == "simplexmlelement"
+	})
 }
 
 // hasClass reports whether the program declares a class.

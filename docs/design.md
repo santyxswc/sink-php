@@ -1220,6 +1220,8 @@ foreach ($ids as $k => $id) {
 
 On the ways through the body that leave the element as it was, the copy in `$id` goes to the new array, with what the check said about it. This needs `$id` to be still the element: a body that assigns it, or passes it by reference, is not read this way. Only the blocks that come back to the head of the loop count, so a `try` around the whole page does not matter: its `catch` sees the array as it was.
 
+**Arrays as text.** PHP writes an array in a text as `Array`, so `echo $a` and `'x' . $a` print none of its elements. This matters for helpers that take text or arrays: `esc($v)`, which cleans text and calls `array_map()` for an array, gives clean text. An object that is used as an array may have a `__toString()` that shows its elements. If the program has a class like that, the rule only holds for what is known to be an array.
+
 **Callbacks.** The code is `internal/taint/callback.go`. PHP calls a function on behalf of the code in `array_map('trim', $list)`. Before the analysis, such a call is replaced by the ones that PHP makes, so the summaries, the rules and the checks apply as in any other call:
 
 The functions that add elements to an array in place are written out in the same way (`internal/taint/append.go`): `array_push($a, $v)` and `array_unshift($a, $v)` are `$a[] = $v`, and `array_splice()` adds each element of its last argument.

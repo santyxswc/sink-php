@@ -200,7 +200,7 @@ func idOf(p ir.Place) cellID { return cellID{p.Root, p.ID, p.Name} }
 // folding is the constant propagation of one function. It implements
 // dataflow.Analysis.
 type folding struct {
-	shortLived [][]int // the temporaries that end with each block
+	shortLived [][]cellID // the temporaries and merge locals that end with each block
 	prog       *program
 	fn         *ir.Function
 	entry      map[cellID]known
@@ -358,7 +358,7 @@ func keptUnder(v ir.Value) bool {
 func (f *folding) survey() {
 	f.unstable = map[cellID]bool{{root: ir.RootVar, name: "this"}: true, {root: ir.RootVar, name: "GLOBALS"}: true}
 	f.lost = map[int]map[cellID]bool{}
-	f.shortLived = shortLived(f.fn)
+	f.shortLived = shortLived(f.fn, manyBlocks)
 	unstable := func(v ir.Value) {
 		if p, ok := v.(ir.Place); ok {
 			f.unstable[idOf(p)] = true
@@ -441,7 +441,7 @@ func (f *folding) Transfer(blk *ir.Block, in map[cellID]known) map[cellID]known 
 		f.step(st, &blk.Instrs[i])
 	}
 	for _, id := range f.shortLived[blk.ID] {
-		delete(st, cellID{root: ir.RootTemp, id: id})
+		delete(st, id)
 	}
 	return st
 }

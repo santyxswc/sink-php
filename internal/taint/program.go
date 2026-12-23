@@ -56,6 +56,10 @@ type unit struct {
 	// maker.go).
 	makers []*unit
 
+	// ending are the temporaries and merge locals that end with each block of
+	// the function (see temporary.go). They are worked out once.
+	ending [][]cellID
+
 	sum      *summary
 	findings []finding
 	runs     int

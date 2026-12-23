@@ -296,7 +296,7 @@ func (a *analysis) hasThis() bool {
 
 // inferTypes finds the variables whose class is certain without following
 // the flow: $this, parameters declared with a class, and variables that
-// are only ever assigned "new C" for one C.
+// are only ever assigned "new C" for one C, besides null and false.
 func (a *analysis) inferTypes() {
 	a.tempTypes, a.varTypes = map[int]string{}, map[string]string{}
 	// The class that a method returns is known once that of its object is:
@@ -338,7 +338,13 @@ func (a *analysis) inferTypesOnce() {
 				continue
 			}
 			class, closure := "", -1
+			if in.Dst.Root == ir.RootVar && empties(in) {
+				notOneFunc[in.Dst.Name] = true
+				continue // no method is called on it
+			}
 			switch {
+			case in.Op == ir.OpGlobal:
+				class = a.eng.shared[in.Dst.Name]
 			case in.Op == ir.OpCall && in.Call.Kind == ir.CallNew:
 				class = normName(in.Call.Class)
 			case in.Op == ir.OpCall:
@@ -378,6 +384,14 @@ func (a *analysis) inferTypesOnce() {
 	for name := range notOneFunc {
 		delete(a.varFuncs, name)
 	}
+	if a.fn.Kind == ir.FuncMain {
+		// What another file of the page has made.
+		for name, class := range a.eng.shared {
+			if _, assigned := varTypes[name]; !assigned && !unsure[name] {
+				varTypes[name] = class
+			}
+		}
+	}
 	if a.fn.Class != "" {
 		varTypes["this"] = normName(a.fn.Class)
 	}
@@ -397,7 +411,9 @@ func (a *analysis) resultClass(c *ir.Call) string {
 	var targets []*unit
 	switch c.Kind {
 	case ir.CallFunction:
-		targets = a.targets(c)
+		if targets = a.targets(c); len(targets) == 0 {
+			return libraryResults[normName(c.Name)]
+		}
 	case ir.CallMethod, ir.CallStatic:
 		class := normName(c.Class)
 		if c.Kind == ir.CallMethod {

@@ -289,8 +289,10 @@ func newScanCommand(stdout, stderr io.Writer) *cobra.Command {
 				reporter = report.Text{}
 			case "sarif":
 				reporter = report.SARIF{ToolVersion: buildVersion()}
+			case "causes":
+				reporter = report.Causes{}
 			default:
-				return fmt.Errorf("unknown format %q: use text or sarif", format)
+				return fmt.Errorf("unknown format %q: use text, sarif or causes", format)
 			}
 			if workers < 1 {
 				return fmt.Errorf("--workers must be at least 1")
@@ -360,7 +362,7 @@ func newScanCommand(stdout, stderr io.Writer) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&format, "format", "text", "output format: text or sarif")
+	cmd.Flags().StringVar(&format, "format", "text", "output format: text, sarif, or causes: the steps that most findings share")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the report to this file instead of standard output")
 	cmd.Flags().BoolVar(&stats, "stats", false, "print parse statistics to standard error")
 	cmd.Flags().StringArrayVar(&ruleDirs, "rules", nil, "directory with more rule files, added to the built-in ones (repeatable)")

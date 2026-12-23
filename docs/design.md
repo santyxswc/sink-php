@@ -2044,6 +2044,23 @@ findings in baseline:     3
 
 The baseline hides what is known. It does not change the analysis: a flow that the baseline has and that no longer exists simply does not appear, and a flow that changed its source or sink line is new.
 
+### Causes
+
+On a large project the report is long, and a few values that many pages read are behind most of it: a setting, the connection to the database, the function that reads the request. Whether the data that goes through one of them is harmful is one question, not two hundred. `--format causes` shows the findings that way. The code is `internal/app/cause.go`.
+
+```console
+$ sink-php scan --format causes cacti
+201 findings go through cacti/install/step_json.php:60  assigned to `$initialData`
+      from cacti/lib/html_utility.php:545  user input enters through `$_REQUEST["data"]` (201)
+      to php/reflected-xss (111), php/command-injection (50), php/path-traversal (38), php/file-inclusion (2)
+      first at cacti/aggregate_graphs.php:730
+```
+
+* The step that the most traces go through comes first, then the one that the most of the others do, and so on. A finding is counted in one cause only.
+* Of the steps that as many traces share, the one nearest to the sink is named.
+* The first 20 are listed. The findings behind the others, and the ones that share no step, are counted at the end.
+* It is a view of the same scan. The exit status, `--baseline`, `--fail-on` and the comments that silence a finding work as with the other formats.
+
 ### SARIF
 
 `--format sarif` writes SARIF 2.1.0. The run lists every rule of the model, with its CWE tag, precision and security severity. Each result has the rule id and level, the message, the location of the sink, and:

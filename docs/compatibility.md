@@ -19,7 +19,7 @@ sink-php follows [semantic versioning](https://semver.org) from version 1.0 on. 
 ## What may change in any release
 
 - **The findings.** A release may report flaws that the one before missed, and stop reporting false positives. When that must not break a build, pin the version, or use a baseline and `--fail-on`.
-- The text report, which is written for people. Programs should read the SARIF report.
+- The reports `text` and `causes`, which are written for people. Programs should read the SARIF report.
 - The wording of messages, of traces and of what `--stats` prints.
 - `sink-php dump`, a tool to look inside the analyzer, and any flag that `--help` does not list.
 - The Go packages. They are all under `internal/` and are not a library.

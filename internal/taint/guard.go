@@ -63,6 +63,8 @@ type refinement struct {
 	place   ir.Place
 	kinds   Kinds
 	trusted []ir.Value // values that must carry no taint for the check to count
+	among   *ir.Place  // an array whose keys must carry none, nor come from the caller
+	given   []ir.Value // values that must not even depend on what the caller gives
 	span    ir.Span
 }
 
@@ -102,6 +104,28 @@ func (a *analysis) findGuards() {
 			}
 			for _, r := range a.accepted(in) {
 				note(r.place)
+			}
+			if in.Op == ir.OpCall {
+				for _, t := range a.u.callees[in] {
+					for _, w := range t.sum.requests.fills {
+						note(w.place)
+					}
+				}
+			}
+		}
+		if v, ok := blk.Term.Value.(ir.Place); ok && blk.Term.Kind == ir.TermReturn && a.fn.Kind != ir.FuncMain {
+			// return is_numeric($_GET['id']) tells the caller about it.
+			if v.Root == ir.RootMerge {
+				v, _ = given(blk, v).(ir.Place)
+			}
+			if v.IsTemp() {
+				if def, holds := behind(blk, v.ID); def >= 0 {
+					for _, r := range a.refinements(blk, def, holds) {
+						if sourceElement(a, r.place) {
+							note(r.place)
+						}
+					}
+				}
 			}
 		}
 		if blk.Term.Kind != ir.TermBranch || len(blk.Term.Succs) != 2 || blk.Term.Succs[0] == blk.Term.Succs[1] {
@@ -199,13 +223,14 @@ func checked(blk *ir.Block, end int, v ir.Value) (ir.Place, bool) {
 		return p, false
 	}
 	in := &blk.Instrs[def]
-	if in.Op != ir.OpCall || in.Call.Kind != ir.CallFunction || in.Call.Partial || len(in.Args) == 0 || !caseFolds[normName(in.Call.Name)] {
+	folds := in.Op == ir.OpCall && in.Call.Kind == ir.CallFunction && !in.Call.Partial && len(in.Args) > 0 && caseFolds[normName(in.Call.Name)]
+	if !folds && (in.Op != ir.OpCast || in.Name != "string" || len(in.Args) != 1) {
 		return p, false
 	}
 	// The argument must not have been assigned between the call and the
 	// check; within one block and for a temporary result, it was not
 	// unless an instruction in between writes it.
-	arg, ok := checkable(in.Args[0])
+	arg, ok := checked(blk, def, in.Args[0])
 	if !ok {
 		return arg, false
 	}
@@ -228,6 +253,9 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 		empty := in.Op == ir.OpUnary && in.Name == "!" || in.Op == ir.OpConstruct && in.Name == "empty"
 		if !empty && (in.Op != ir.OpCast || in.Name != "bool") && (in.Op != ir.OpConstruct || in.Name != "isset") || len(in.Args) != 1 {
 			return nil
+		}
+		if r, ok := a.listed(blk, def, holds); ok {
+			return []refinement{r}
 		}
 		if p, ok := checkable(in.Args[0]); ok {
 			return []refinement{{falsy: in.Name != "isset", onTrue: holds == empty, place: p, kinds: a.all, span: in.Span}}
@@ -262,6 +290,14 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 		}
 		var out []refinement
 		if targets := a.certain(in); len(targets) > 0 && c.Kind != ir.CallNew {
+			for _, s := range settledChecks(targets) {
+				if kinds := a.all &^ s.left.yes; kinds != 0 {
+					out = append(out, refinement{onTrue: holds, place: s.place, kinds: kinds, given: givenTo(targets, in, s.place), span: in.Span})
+				}
+				if kinds := a.all &^ s.left.no; kinds != 0 {
+					out = append(out, refinement{onTrue: !holds, place: s.place, kinds: kinds, given: givenTo(targets, in, s.place), span: in.Span})
+				}
+			}
 			for j, v := range in.Args {
 				p, ok := checked(blk, def, v)
 				if !ok {
@@ -315,6 +351,30 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 		return out
 	}
 	return nil
+}
+
+// listed reads isset($list[$x]): where it holds, $x is one of the keys of the
+// list. The list is a variable of the function, whose keys are all seen being
+// written; the ones of a property or of the session may come from elsewhere.
+func (a *analysis) listed(blk *ir.Block, def int, holds bool) (refinement, bool) {
+	in := &blk.Instrs[def]
+	if in.Op != ir.OpConstruct || in.Name != "isset" {
+		return refinement{}, false
+	}
+	list, ok := in.Args[0].(ir.Place)
+	if !ok || list.Root != ir.RootVar || len(list.Path) != 1 || list.Path[0].Kind != ir.AccIndex {
+		return refinement{}, false
+	}
+	key := list.Path[0].Key
+	list.Path = nil
+	if list.Name == "this" || a.source(list) != nil || a.eng.stores[list.Name] || a.eng.prog.globals[list.Name] || a.eng.prog.anyGlobal && a.fn.Kind == ir.FuncMain {
+		return refinement{}, false
+	}
+	p, ok := checked(blk, def, key)
+	if !ok {
+		return refinement{}, false
+	}
+	return refinement{onTrue: holds, place: p, kinds: a.all, among: &list, span: in.Span}, true
 }
 
 // outcomeOf recognizes the comparison of a call with true, with false or with
@@ -404,6 +464,17 @@ func (a *analysis) Refine(block *ir.Block, succ int, out state) state {
 // taken as trusted: what it holds is the caller's business, and allow-lists
 // are usually kept in exactly those places.
 func (a *analysis) trusts(e *env, r *refinement) bool {
+	if r.among != nil {
+		c := a.cellOf(e, *r.among)
+		if len(c.whole) > 0 || len(a.readKeys(e, *r.among, r.span)) > 0 {
+			return false
+		}
+	}
+	for _, v := range r.given {
+		if a.mayHold(v) || len(a.read(e, v, r.span)) > 0 {
+			return false
+		}
+	}
 	for _, v := range r.trusted {
 		if len(a.readRaw(e, v, r.span, false).sourced(a.all)) > 0 {
 			return false
@@ -424,6 +495,9 @@ func (a *analysis) learn(e *env, r *refinement) {
 	} else {
 		key := guardPrefix + r.place.String()
 		e.set(key, guardCell(guardKinds(e.m[key])|r.kinds))
+		if f := a.putThere(e, r.place); len(f) > 0 {
+			e.set(putPrefix+r.place.String(), cell{whole: f.without(r.kinds)})
+		}
 	}
 	// What holds for the whole holds for its parts, which other ways may
 	// check one by one: if (!empty($_POST)) { check($_POST['id']); }
@@ -446,7 +520,7 @@ func (a *analysis) guarded(e *env, p ir.Place, f fact) fact {
 	if len(f) > 0 {
 		f = f.without(a.elements(e, p))
 	}
-	return f
+	return join(f, a.putThere(e, p))
 }
 
 // passing is guarded without what is only known of the elements of an array.

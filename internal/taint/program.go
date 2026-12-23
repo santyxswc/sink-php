@@ -123,6 +123,7 @@ type program struct {
 	numbers  map[string]string // the numbers that constants stand for, by name; empty when it is not one (see number.go)
 	patterns map[string]string // the constants that hold a regular expression, by name (see pattern.go)
 	pieces   map[string]string // the other texts too, for the expressions put together from them
+	labels   map[string]string // the constants of classes that hold a text, by name (see label.go)
 
 	refs      references      // the arguments that calls may change
 	globals   map[string]bool // the global variables that functions write

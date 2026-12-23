@@ -1046,9 +1046,10 @@ func (p *program) prepare(workers int) {
 	}
 	p.findPatterns()
 	p.findNumbers()
+	p.findLabels()
 	parallel(workers, len(p.units), func(i int) {
 		u := p.units[i]
-		u.source = p.fold(p.withNumbers(p.withPatterns(u.source)), nil)
+		u.source = p.fold(p.withLabels(p.withNumbers(p.withPatterns(u.source))), nil)
 		u.fn = p.shaped(u.file, u.source)
 	})
 	p.findPrefixes(p.units)

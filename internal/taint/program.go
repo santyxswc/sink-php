@@ -112,6 +112,7 @@ type program struct {
 
 	paths       map[string]*ir.File // files by slash-separated path
 	sortedPaths []string
+	tests       map[*ir.File]bool // the files with the tests of the program (see tests.go)
 
 	ancestors map[string][]string // what each class of the program inherits from
 	heirs     map[string][]string // the classes of the program that inherit from a class, of the program or not
@@ -156,6 +157,7 @@ func newProgram(files []*ir.File, workers int) *program {
 		opaques:   map[string]bool{},
 		fixed:     map[string]bool{},
 		paths:     make(map[string]*ir.File, len(files)),
+		tests:     findTests(files),
 	}
 	for _, file := range files {
 		clean := path.Clean(file.Path)
@@ -319,16 +321,6 @@ func (p *program) propertyClass(class, name string) string {
 	return out
 }
 
-// isTest reports whether a file belongs to the tests of a program.
-func isTest(path string) bool {
-	path = strings.ToLower(path)
-	if strings.HasSuffix(path, "test.php") {
-		return true
-	}
-	dir := "/" + path
-	return strings.Contains(dir, "/tests/") || strings.Contains(dir, "/test/")
-}
-
 // function returns the functions with a name. When the calling file
 // declares one, that one wins: two scripts that are never loaded together
 // may each declare their own.
@@ -337,9 +329,9 @@ func (p *program) function(name string, from *ir.File) []*unit {
 	if len(all) < 2 {
 		return all
 	}
-	if !isTest(from.Path) {
+	if !p.tests[from] {
 		// The tests of a program declare functions that stand for its own.
-		if own := slices.DeleteFunc(slices.Clone(all), func(u *unit) bool { return isTest(u.file.Path) }); len(own) > 0 {
+		if own := slices.DeleteFunc(slices.Clone(all), func(u *unit) bool { return p.tests[u.file] }); len(own) > 0 {
 			all = own
 		}
 	}

@@ -33,8 +33,8 @@ func (p *program) findPropertyClasses() {
 		if p.given[name] == nil {
 			p.given[name] = map[string]string{}
 		}
-		if old, has := p.given[name][owner]; has && old != class {
-			class = severalClasses
+		if old, has := p.given[name][owner]; has {
+			class = p.commonClass(old, class)
 		}
 		p.given[name][owner] = class
 	}
@@ -88,6 +88,21 @@ func (p *program) findPropertyClasses() {
 	}
 }
 
+// commonClass returns the one of two classes that the other is also of, or
+// severalClasses: a parameter declared with an interface, or a new object of a
+// class that implements it.
+func (p *program) commonClass(a, b string) string {
+	switch {
+	case a == severalClasses || b == severalClasses:
+		return severalClasses
+	case p.isSubtype(a, b):
+		return b
+	case p.isSubtype(b, a):
+		return a
+	}
+	return severalClasses
+}
+
 // parameterClass returns the class that a parameter is declared with, when
 // the function does not assign it.
 func parameterClass(fn *ir.Function, name string) string {
@@ -121,10 +136,10 @@ func (p *program) givenClass(class, name string) string {
 		if w == "" {
 			continue
 		}
-		if out != "" && out != w {
-			return ""
+		if out == "" {
+			out = w
 		}
-		out = w
+		out = p.commonClass(out, w)
 	}
 	if out == severalClasses {
 		return ""

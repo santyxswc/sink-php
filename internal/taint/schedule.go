@@ -54,10 +54,10 @@ func (a *analysis) targets(c *ir.Call) []*unit {
 		if found := prog.findMethod(class, k.name); len(found) > 0 || c.Kind != ir.CallMethod {
 			return found
 		}
-		return prog.implementations(class, k.name)
+		return prog.implementations(class, k.name, a.u.file)
 	case c.Kind == ir.CallMethod && !strings.HasPrefix(k.name, "__"):
 		if declared := a.declaredType(c.Receiver); declared != "" {
-			return prog.implementations(declared, k.name) // a class of a library
+			return prog.implementations(declared, k.name, a.u.file) // a class of a library
 		}
 		// The type of the object is not known. If only a few classes of
 		// the program have a method with this name, it is likely one of
@@ -70,13 +70,18 @@ func (a *analysis) targets(c *ir.Call) []*unit {
 }
 
 // guesses reports whether the methods a call may run are only likely: the
-// class of the object is not known, or does not have the method itself.
+// class of the object is not known, or does not have the method itself. An
+// interface of the program that only one class implements leaves no doubt.
 func (a *analysis) guesses(c *ir.Call) bool {
 	if c.Kind != ir.CallMethod {
 		return false
 	}
 	k, class := a.callee(c)
-	return class == "" || len(a.eng.prog.findMethod(class, k.name)) == 0
+	prog := a.eng.prog
+	if class == "" {
+		return true
+	}
+	return len(prog.findMethod(class, k.name)) == 0 && (!prog.hasClass(class) || len(prog.implementations(class, k.name, a.u.file)) != 1)
 }
 
 // link is a call or an include of a function, resolved to the functions of

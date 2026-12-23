@@ -1049,7 +1049,7 @@ func (p *program) prepare(workers int) {
 	p.findLabels()
 	parallel(workers, len(p.units), func(i int) {
 		u := p.units[i]
-		u.source = p.withSuperglobals(p.fold(p.withLabels(p.withNumbers(p.withPatterns(u.source))), nil))
+		u.source = withEvents(p.withSuperglobals(p.fold(p.withLabels(p.withNumbers(p.withPatterns(u.source))), nil)))
 		u.fn = p.shaped(u.file, u.source)
 	})
 	p.findPrefixes(p.units)

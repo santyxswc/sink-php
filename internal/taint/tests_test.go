@@ -9,8 +9,8 @@ package taint_test
 import "testing"
 
 const (
-	pageClass = "<?php\nclass Page {\n  private $q;\n  function __construct($q) { $this->q = $q ?: $_GET['q']; }\n  function show() { echo $this->q; }\n}\n"
-	showsPage = "<?php\n$p = new Page(null);\n$p->show();\n"
+	pageClass = "<?php\nclass Page {\n  private $q;\n  function __construct($q) { $this->q = $q; }\n  function show() { echo $this->q; }\n}\nfunction q() { return $_GET['q']; }\n"
+	showsPage = "<?php\n$p = new Page(q());\n$p->show();\n"
 )
 
 // TestTestsAreNotCallers covers flows that exist only because a test puts the

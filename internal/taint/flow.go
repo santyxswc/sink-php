@@ -116,6 +116,10 @@ func (a *analysis) add(to slot, f fact, same bool) {
 		from, isInput := a.slotOf(it.label)
 		switch {
 		case it.label == labelSource:
+			it, out := outgoing(it, to)
+			if !out {
+				continue
+			}
 			if a.draft.gifts == nil {
 				a.draft.gifts = map[slot]fact{}
 			}

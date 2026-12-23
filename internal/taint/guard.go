@@ -277,7 +277,7 @@ func (a *analysis) refinements(blk *ir.Block, def int, holds bool) []refinement 
 		for i, v := range in.Args {
 			c, isConst := in.Args[1-i].(ir.Const)
 			p, ok := checked(blk, def, v)
-			if !ok || !isConst || !pins(c, strict) {
+			if !ok || (!isConst || !pins(c, strict)) && !emptyArray(blk, def, in.Args[1-i]) {
 				continue
 			}
 			return []refinement{{onTrue: holds == equal, place: p, kinds: a.all, span: in.Span}}
@@ -408,6 +408,16 @@ func outcomeOf(blk *ir.Block, def int) (call int, same bool) {
 		}
 	}
 	return -1, false
+}
+
+// emptyArray reports whether a value is an array written with nothing in it.
+func emptyArray(blk *ir.Block, end int, v ir.Value) bool {
+	p, ok := v.(ir.Place)
+	if !ok || !p.IsTemp() || len(p.Path) > 0 {
+		return false
+	}
+	def := definition(blk, p.ID, end)
+	return def >= 0 && blk.Instrs[def].Op == ir.OpArray && len(blk.Instrs[def].Args) == 0
 }
 
 // pins reports whether being equal to a constant fixes the value. A loose

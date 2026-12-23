@@ -35,10 +35,9 @@ type unit struct {
 	// variants and the parameters worth knowing.
 	base     *unit
 	variants map[string]*unit
-	covered  bool // every call of it goes to a variant: it is not analyzed for any argument (see variant.go)
-	named    int  // the variants for the name of an element
+	covered  bool              // every call of it goes to a variant: it is not analyzed for any argument (see variant.go)
+	sorts    [requestSorts]int // how many variants there are for each sort of request
 	switches []choice
-	study    sync.Once
 
 	// uses are the variables of the top-level code of a file, for the
 	// functions that include it (see kind.go).
@@ -52,6 +51,10 @@ type unit struct {
 	// spelled is what the computed keys of the session may be, as names of
 	// elements, by the variable that holds the key (see spelling.go).
 	spelled map[cellID][]string
+
+	// makers are the constructors that may have run before this method (see
+	// maker.go).
+	makers []*unit
 
 	sum      *summary
 	findings []finding
@@ -285,7 +288,7 @@ func (p *program) findMethod(class, method string) []*unit {
 // inherit from a class declare: what a call on an interface, on an abstract
 // class or on a class of a library may run. There are none when they are too
 // many to tell anything.
-func (p *program) implementations(class, method string) []*unit {
+func (p *program) implementations(class, method string, from *ir.File) []*unit {
 	var out []*unit
 	for _, heir := range p.heirs[class] {
 		for _, info := range p.classes[heir] {
@@ -294,7 +297,7 @@ func (p *program) implementations(class, method string) []*unit {
 			}
 		}
 	}
-	if len(out) > maxCandidates {
+	if out = p.outsideTests(out, from); len(out) > maxCandidates {
 		return nil
 	}
 	return out
@@ -327,6 +330,20 @@ func (p *program) propertyClass(class, name string) string {
 	return out
 }
 
+// outsideTests leaves out the functions of the tests, for a call that is not in
+// one, unless there are no others: the tests of a program declare functions and
+// classes that stand for its own.
+func (p *program) outsideTests(all []*unit, from *ir.File) []*unit {
+	inTest := func(u *unit) bool { return p.tests[u.file] }
+	if len(all) < 2 || p.tests[from] || !slices.ContainsFunc(all, inTest) {
+		return all
+	}
+	if own := slices.DeleteFunc(slices.Clone(all), inTest); len(own) > 0 {
+		return own
+	}
+	return all
+}
+
 // function returns the functions with a name. When the calling file
 // declares one, that one wins: two scripts that are never loaded together
 // may each declare their own.
@@ -335,12 +352,7 @@ func (p *program) function(name string, from *ir.File) []*unit {
 	if len(all) < 2 {
 		return all
 	}
-	if !p.tests[from] {
-		// The tests of a program declare functions that stand for its own.
-		if own := slices.DeleteFunc(slices.Clone(all), func(u *unit) bool { return p.tests[u.file] }); len(own) > 0 {
-			all = own
-		}
-	}
+	all = p.outsideTests(all, from)
 	var local []*unit
 	for _, u := range all {
 		if u.file == from {

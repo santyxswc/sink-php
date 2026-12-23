@@ -214,8 +214,8 @@ func (l *lowerer) stmt(n *ts.Node) {
 	}
 }
 
-// constants records what a const declaration gives a text to. A constant is a
-// text only when its value is written as one.
+// constants records what a const declaration gives a text or a whole number
+// to. A constant is one only when its value is written as one.
 func (l *lowerer) constants(n *ts.Node, prefix string) {
 	for _, el := range l.kids(n) {
 		if l.kind(&el) != "const_element" {
@@ -225,6 +225,17 @@ func (l *lowerer) constants(n *ts.Node, prefix string) {
 		if len(parts) != 2 {
 			continue
 		}
+		number := ""
+		if l.kind(&parts[1]) == "integer" {
+			// Base 0 reads 0x1F, 017, 0b11 and 1_000 as PHP does.
+			if n, err := strconv.ParseInt(l.text(&parts[1]), 0, 64); err == nil {
+				number = strconv.FormatInt(n, 10)
+			}
+		}
+		if l.file.Numbers == nil {
+			l.file.Numbers = map[string]string{}
+		}
+		l.file.Numbers[prefix+l.text(&parts[0])] = number
 		text, ok := l.literalText(&parts[1])
 		if !ok {
 			continue

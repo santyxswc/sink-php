@@ -27,7 +27,8 @@ var phpNumbers = map[string]string{
 }
 
 // findNumbers collects the constants that the program defines as a number,
-// always the same one.
+// always the same one. Those of a class are kept with its name in lower case,
+// as "request::INT".
 func (p *program) findNumbers() {
 	p.numbers = map[string]string{}
 	for name, text := range phpNumbers {
@@ -56,6 +57,53 @@ func (p *program) findNumbers() {
 			}
 		}
 	}
+	p.findClassNumbers()
+}
+
+// findClassNumbers collects the constants of the classes that hold a number.
+// One that a class below gives another value to is left out, since
+// static::KIND may be either.
+func (p *program) findClassNumbers() {
+	own := map[string]string{} // "" when it is not the same everywhere
+	for file := range p.byFile {
+		for name, text := range file.Numbers {
+			class, constant, inClass := strings.Cut(name, "::")
+			if !inClass {
+				continue
+			}
+			key := normName(class) + "::" + constant
+			if old, has := own[key]; has && old != text {
+				text = ""
+			}
+			own[key] = text
+		}
+	}
+	for key, text := range own {
+		if _, has := p.numbers[key]; !has {
+			p.numbers[key] = text
+		}
+		class, constant, _ := strings.Cut(key, "::")
+		for _, above := range p.ancestorsOf(class) {
+			if other, has := own[above+"::"+constant]; has && other != text {
+				p.numbers[above+"::"+constant] = ""
+			}
+		}
+	}
+}
+
+// number returns the number that a constant stands for, or "".
+func (p *program) number(name string) string {
+	class, constant, inClass := strings.Cut(name, "::")
+	if !inClass {
+		return p.numbers[lastPart(name)]
+	}
+	class = normName(class)
+	for _, c := range append([]string{class}, p.ancestorsOf(class)...) {
+		if text, has := p.numbers[c+"::"+constant]; has {
+			return text
+		}
+	}
+	return ""
 }
 
 // lastPart returns a name without its namespace.
@@ -72,7 +120,7 @@ func (p *program) withNumbers(fn *ir.Function) *ir.Function {
 		if !ok || c.Kind != ir.ConstName || c.Alias != "" {
 			return c, false
 		}
-		c.Alias = p.numbers[lastPart(c.Text)]
+		c.Alias = p.number(c.Text)
 		return c, c.Alias != ""
 	}
 	out := *fn

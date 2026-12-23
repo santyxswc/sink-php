@@ -49,6 +49,10 @@ type unit struct {
 	usesAny   bool
 	scope     sync.Once
 
+	// spelled is what the computed keys of the session may be, as names of
+	// elements, by the variable that holds the key (see spelling.go).
+	spelled map[cellID][]string
+
 	sum      *summary
 	findings []finding
 	runs     int

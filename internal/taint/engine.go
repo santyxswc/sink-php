@@ -263,6 +263,7 @@ func (eng *Engine) run() {
 	eng.resolve()
 	eng.findCovered()
 	eng.findDeadEnds()
+	eng.findSpellings()
 	eng.order.build(eng.prog)
 	eng.liftSources()
 	for _, u := range eng.prog.units {
@@ -368,7 +369,11 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 	u.sum = a.sum
 	if u.base != nil && !u.base.covered {
 		// What a variant hands to other code, the function analyzed for
-		// any argument hands over too. Only its summary counts.
+		// any argument hands over too. Only its summary counts, and what
+		// it keeps under a key that is worked out from its own calls.
+		if u.base.spelled != nil {
+			eng.store(a.kept)
+		}
 		if changed {
 			for _, d := range u.dependents {
 				push(d)
@@ -391,22 +396,7 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 		}
 	}
 
-	// What this unit keeps for later requests reaches every unit that
-	// reads the store.
-	more := false
-	for _, name := range sortedKeys(a.kept) {
-		if eng.stored[name] == nil {
-			eng.stored[name] = &kept{}
-		}
-		if eng.stored[name].merge(a.kept[name]) {
-			more = true
-		}
-	}
-	if more {
-		for _, reader := range sortedUnits(eng.storeReaders) {
-			push(reader)
-		}
-	}
+	eng.store(a.kept)
 
 	if u.fn.Kind == ir.FuncMain {
 		if merged, grew := joinStates(u.exit, a.exit); grew {
@@ -422,6 +412,25 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 	if changed {
 		for _, d := range u.dependents {
 			push(d)
+		}
+	}
+}
+
+// store adds what a unit keeps for later requests. It reaches every unit that
+// reads the store.
+func (eng *Engine) store(found map[string]*kept) {
+	more := false
+	for _, name := range sortedKeys(found) {
+		if eng.stored[name] == nil {
+			eng.stored[name] = &kept{}
+		}
+		if eng.stored[name].merge(found[name]) {
+			more = true
+		}
+	}
+	if more {
+		for _, reader := range sortedUnits(eng.storeReaders) {
+			eng.order.push(reader)
 		}
 	}
 }

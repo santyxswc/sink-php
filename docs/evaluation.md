@@ -519,6 +519,7 @@ at random, and each was read in the code along its trace. Nothing was run.
 | None, Cacti / osTicket | v0.8.0, with the causes of the fifth sample fixed as marked below | 400 / 675 | | | | |
 | None | v0.8.0 | 35 / 56 | | | | |
 | None, Cacti / osTicket | v1.0.0, see below | 526 / 681 | | | | |
+| None, Cacti / osTicket | after v1.0.0, see below | 333 / 681 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -556,7 +557,7 @@ them explain most of its findings:
 
 | Cause in the fifth sample | Findings |
 |---------------------------|----------|
-| The key of a session element is put together (`'page_' . $id`) or comes in a parameter, and was taken for any key: what one page kept there came out of the user name. Mostly fixed afterwards; open when the key comes inside an array of options | 38 |
+| The key of a session element is put together (`'page_' . $id`) or comes in a parameter, and was taken for any key: what one page kept there came out of the user name. Fixed afterwards; the keys that come inside an array of options, after v1.0.0 | 38 |
 | An escape function of the program was not recognized: its tests declare another one with that name that does nothing, or a `catch` that nothing reaches returns the text. Fixed afterwards | 8 |
 | Text printed into an output buffer that the function returns. Fixed afterwards | 4 |
 | One property taints the whole object | 3 |
@@ -575,6 +576,15 @@ removes the findings of 50 lines; 12 of them were read, and each has a check of
 the same element earlier in its file. The second adds no new line there, but it lists more sources for the
 lines that were already reported: 339 lines become 289, and 400 findings become
 526. osTicket goes from 287 lines to 289, and FreshRSS from 34 to 42.
+
+After v1.0.0 the keys of the session that come in an array of options or from
+the caller are worked out. It was the largest open cause of the fifth sample.
+Cacti goes from 526 findings on 289 lines to 333 on 259, with no new line. Ten
+of the 30 lines that are gone were read, chosen at random: in each, the filter
+of a list came out of an element that the function never writes, such as
+`$_SESSION['sess_user_id']`. The other ten projects used for measuring give the
+same report. Of the 333, 185 start in the installer, which writes one setting
+over the array of all of them.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

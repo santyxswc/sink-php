@@ -665,6 +665,15 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 			Path: a.path, Span: span, Text: "user input enters through " + what, What: what,
 		}}})
 	}
+	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
+		if each := a.spelledOut(p); each != nil {
+			var out fact
+			for _, q := range each {
+				out = join(out, a.readRaw(e, q, span, text))
+			}
+			return out
+		}
+	}
 	c := a.cellOf(e, p)
 	if text {
 		c = c.withoutKeys()
@@ -673,12 +682,14 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		// Another request may have filled the store.
 		a.readsStore = true
-		name := storedName(p.Path)
-		known := name != ""
 		what := "`" + shown(p) + "`"
-		before := a.eng.stored[p.Name].read(name, known)
-		if known {
-			before = join(before, a.eng.stored[p.Name].inside(a.eng.prog.magic(name)))
+		var before fact
+		for _, name := range a.storedNames(p.Path) {
+			known := name != ""
+			before = join(before, a.eng.stored[p.Name].read(name, known))
+			if known {
+				before = join(before, a.eng.stored[p.Name].inside(a.eng.prog.magic(name)))
+			}
 		}
 		back = before.step(a.path, span, "read back from "+what+", where an earlier request kept it")
 	}
@@ -808,28 +819,90 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 	e.set(key, c)
 }
 
-// storedName returns the name of an element of a variable that outlives the
-// request, up to where the source fixes it.
-func storedName(path []ir.Accessor) string {
+// storedNames returns the name of an element of a variable that outlives the
+// request, up to where the source fixes it. There are several when the key is
+// one of some texts.
+func (a *analysis) storedNames(path []ir.Accessor) []string {
 	name, _ := fieldPath(path)
-	parts := strings.Split(name, nested)
-	for i, part := range parts {
-		switch {
-		case part != anyElement && part != anyKey:
-		case part == anyElement && path[i].Kind == ir.AccIndex && path[i].Name != "":
-			parts[i] = "[" + plainText(path[i].Name) + startOnly
-		default:
-			return strings.Join(parts[:i], nested)
+	names := []string{""}
+	put := func(parts ...string) {
+		before := names
+		names = make([]string, 0, len(before)*len(parts))
+		for _, b := range before {
+			for _, part := range parts {
+				if b != "" {
+					part = b + nested + part
+				}
+				names = append(names, part)
+			}
 		}
 	}
-	return strings.Join(parts, nested)
+	for i, part := range strings.Split(name, nested) {
+		if part != anyElement && part != anyKey {
+			put(part)
+			continue
+		}
+		if part == anyKey || path[i].Kind != ir.AccIndex {
+			break
+		}
+		if path[i].Name != "" {
+			put("[" + plainText(path[i].Name) + startOnly)
+			continue
+		}
+		spelled := a.spelled(path[i])
+		if len(spelled) == 0 || len(names)*len(spelled) > maxSpellings {
+			break
+		}
+		put(spelled...)
+	}
+	return names
+}
+
+// spelled returns the names of the elements that a computed key may select, or
+// none when it may be any (see spelling.go).
+func (a *analysis) spelled(acc ir.Accessor) []string {
+	if key, ok := acc.Key.(ir.Place); ok && acc.Kind == ir.AccIndex && len(key.Path) == 0 {
+		return a.u.spelled[idOf(key)]
+	}
+	return nil
+}
+
+// maxSpelledOut bounds how many elements a read under a computed key is taken
+// as a read of each one.
+const maxSpelledOut = 32
+
+// spelledOut returns the elements that a place with a computed key may be, or
+// nothing when they are not all known in full or are too many.
+func (a *analysis) spelledOut(p ir.Place) []ir.Place {
+	for i, acc := range p.Path {
+		names := a.spelled(acc)
+		if len(names) == 0 {
+			continue
+		}
+		if len(names) > maxSpelledOut || slices.ContainsFunc(names, func(n string) bool { return strings.HasSuffix(n, startOnly) }) {
+			return nil
+		}
+		out := make([]ir.Place, len(names))
+		for j, name := range names {
+			out[j] = p
+			out[j].Path = slices.Clone(p.Path)
+			out[j].Path[i] = ir.Accessor{Kind: ir.AccIndex, Key: ir.Str(name[1:])}
+		}
+		return out
+	}
+	return nil
 }
 
 // keptApart reports whether a place is an element of a variable that outlives
-// the request, under a key of which only the start is known. A read finds it in
-// the store. In the variable itself it would be under any key.
+// the request, under a key of which only the start is known, or that is one of
+// some texts. A read finds it in the store. In the variable itself it would be
+// under any key.
 func (a *analysis) keptApart(dst ir.Place) bool {
-	return dst.Root == ir.RootVar && a.eng.stores[dst.Name] && strings.Contains(storedName(dst.Path), startOnly)
+	if dst.Root != ir.RootVar || !a.eng.stores[dst.Name] {
+		return false
+	}
+	names := a.storedNames(dst.Path)
+	return len(names) > 1 || strings.Contains(names[0], startOnly) || names[0] != "" && slices.ContainsFunc(dst.Path[:depth(names[0])], func(acc ir.Accessor) bool { return len(a.spelled(acc)) > 0 })
 }
 
 // keep records what is written to a variable that outlives the request, for
@@ -838,14 +911,17 @@ func (a *analysis) keep(dst ir.Place, f fact) {
 	if !a.report || len(f) == 0 || dst.Root != ir.RootVar || !a.eng.stores[dst.Name] {
 		return
 	}
-	name := storedName(dst.Path)
-	if name == "" || depth(name) < len(dst.Path) {
-		f = f.loosen()
-	}
-	to, label := shelf{dst.Name, name}, "`"+shown(dst)+"`"
-	a.shelve(to, f)
-	if name != "" && !slices.ContainsFunc(dst.Path[depth(name):], func(acc ir.Accessor) bool { return acc.Key != nil }) {
-		a.deposits(to, f, label)
+	label := "`" + shown(dst) + "`"
+	for _, name := range a.storedNames(dst.Path) {
+		f := f
+		if name == "" || depth(name) < len(dst.Path) {
+			f = f.loosen()
+		}
+		to := shelf{dst.Name, name}
+		a.shelve(to, f)
+		if name != "" && !slices.ContainsFunc(dst.Path[depth(name):], func(acc ir.Accessor) bool { return acc.Key != nil }) {
+			a.deposits(to, f, label)
+		}
 	}
 }
 

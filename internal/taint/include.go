@@ -262,30 +262,44 @@ func (a *analysis) include(e *env, in *ir.Instr) {
 func (p *program) assigns(u *unit, key string) bool {
 	u.assigned.Do(func() {
 		u.assignees = map[string]bool{}
-		seen, todo := map[*unit]bool{u: true}, []*unit{u}
-		for len(todo) > 0 {
-			at := todo[len(todo)-1]
-			todo = todo[:len(todo)-1]
+		for at := range withIncludes(u) {
 			p.noteAssigned(at.fn, u.assignees)
-			for in, found := range at.callees {
-				for _, t := range found {
-					if in.Op == ir.OpInclude && !seen[t] {
-						seen[t] = true
-						todo = append(todo, t)
-					}
-				}
-			}
 		}
 	})
 	for _, name := range variableName.FindAllString(key, -1) {
 		if u.assignees[name[1:]] {
 			return true
 		}
+		for _, prefix := range p.prefixes {
+			if u.assignees[prefix+anyVariable] && strings.HasPrefix(name[1:], prefix) {
+				return true
+			}
+		}
 	}
 	return u.assignees[anyVariable]
 }
 
-// anyVariable stands for a write to a variable whose name is not known.
+// withIncludes returns the top-level code of a file and of the files that it
+// includes, and that those do.
+func withIncludes(u *unit) map[*unit]struct{} {
+	seen, todo := map[*unit]struct{}{u: {}}, []*unit{u}
+	for len(todo) > 0 {
+		at := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		for in, found := range at.callees {
+			for _, t := range found {
+				if _, has := seen[t]; in.Op == ir.OpInclude && !has {
+					seen[t] = struct{}{}
+					todo = append(todo, t)
+				}
+			}
+		}
+	}
+	return seen
+}
+
+// anyVariable stands for a write to a variable whose name is not known, after
+// what it is known to start with.
 const anyVariable = "*"
 
 // noteAssigned adds the names of the variables that a function writes to, or to
@@ -307,7 +321,9 @@ func (p *program) noteAssigned(fn *ir.Function, names map[string]bool) {
 				for _, place := range namesOf(in) {
 					note(place)
 				}
-			case in.Op == ir.OpVarWrite, in.Op == ir.OpConstruct && in.Name == "eval":
+			case in.Op == ir.OpVarWrite:
+				names[prefixOf(in)+anyVariable] = true
+			case in.Op == ir.OpConstruct && in.Name == "eval":
 				names[anyVariable] = true
 			case in.Op == ir.OpAssignRef, in.Op == ir.OpClosure, in.Op == ir.OpOpaque, in.Op == ir.OpConstruct && in.Name == "unset":
 				for _, v := range in.Args {

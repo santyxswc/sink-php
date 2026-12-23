@@ -482,7 +482,7 @@ func (f *folding) step(st map[cellID]known, in *ir.Instr) {
 				delete(st, idOf(p))
 			}
 		}
-		if f.fn.Kind == ir.FuncMain && !(f.prog.builtin(in.Call) && keepsGlobals[normName(in.Call.Name)]) {
+		if f.fn.Kind == ir.FuncMain && (!f.prog.builtin(in.Call) || !keepsGlobals[normName(in.Call.Name)]) {
 			// The function may write the global variables.
 			for id := range st {
 				if id.root == ir.RootVar && (f.prog.anyGlobal || f.prog.globals[id.name]) {

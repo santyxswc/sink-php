@@ -139,6 +139,7 @@ type Engine struct {
 	// a variable sees it: which request came before is not known.
 	stores       map[string]bool
 	stored       map[string]*kept
+	shared       map[string]string // the class of the global variables that hold one object (see shared.go)
 	storeReaders map[*unit]struct{}
 
 	stats Stats
@@ -261,6 +262,7 @@ type outcome struct {
 // order of the program: the result does not depend on which finished first.
 func (eng *Engine) run() {
 	eng.stats.Functions = len(eng.prog.units)
+	eng.findSharedClasses()
 	eng.findSwitches()
 	eng.resolve()
 	eng.findMakers()

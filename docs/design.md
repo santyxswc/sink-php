@@ -642,10 +642,12 @@ Constructs are sinks the same way. For `include` the path is the checked argumen
 
 * `$this` inside a method of a class.
 * A parameter with a declared class that is not by-reference or variadic.
-* A variable, or a temporary, that every assignment in the function sets to `new C` for one class `C`.
+* A variable, or a temporary, that every assignment in the function sets to `new C` for one class `C`. `null` and `false` do not count.
+* The result of a function that declares the class it returns, and of the ones of PHP and ADOdb that open a connection: `mysqli_connect()`, `ADONewConnection()`.
+* A global variable that every assignment of the program sets to an object of one class, as `$db` often is (`internal/taint/shared.go`). It counts in the functions with `global $db` and in the files that use it without assigning it.
 * A static call `C::m()` or `new C`, where `C` is named.
 
-`inferTypes` makes the last two decisions without following the flow, so a variable assigned `new A` in one branch and anything else in another has no known class. A class is accepted only if the program declares it or the model names it.
+`inferTypes` makes the decisions about variables without following the flow, so a variable assigned `new A` in one branch and anything else in another has no known class. A class is accepted only if the program declares it or the model names it.
 
 With a known class, a model entry for a method applies when the class is, extends or implements the class of the entry. The hierarchy comes from the classes of all files of the program, through parents, traits and interfaces. A built-in class that the program does not declare, such as `PDO`, is a name only: `class Db extends PDO` makes `Db` match entries for `PDO`.
 

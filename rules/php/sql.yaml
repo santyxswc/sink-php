@@ -156,6 +156,62 @@ sinks:
     kind: sql
     result: rows
 
+  # ADOdb. ADONewConnection() returns an ADOConnection. The names that other
+  # classes have too count only when the class is known.
+  - id: php.adodb.execute
+    method: { class: ADOConnection, name: Execute }
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.select-limit
+    method: { class: ADOConnection, name: SelectLimit }
+    unknown-receiver: match
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.page-execute
+    method: { class: ADOConnection, name: PageExecute }
+    unknown-receiver: match
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.cache-execute
+    method: { class: ADOConnection, name: CacheExecute }
+    unknown-receiver: match
+    arg: 1
+    kind: sql
+    result: rows
+  - id: php.adodb.get-one
+    method: { class: ADOConnection, name: GetOne }
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.get-row
+    method: { class: ADOConnection, name: GetRow }
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.get-col
+    method: { class: ADOConnection, name: GetCol }
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.get-all
+    method: { class: ADOConnection, name: GetAll }
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.get-array
+    method: { class: ADOConnection, name: GetArray }
+    arg: 0
+    kind: sql
+    result: rows
+  - id: php.adodb.get-assoc
+    method: { class: ADOConnection, name: GetAssoc }
+    arg: 0
+    kind: sql
+    result: rows
+
 sanitizers:
   # Escaping for a quoted SQL string literal. The value is safe between
   # quotes only: "WHERE id = $id" is an injection whatever was escaped.
@@ -205,6 +261,11 @@ sanitizers:
     within: quotes
   - id: php.pdo.quote
     method: { class: PDO, name: quote }
+    unknown-receiver: match
+    from: arg[0]
+    removes: [sql]
+  - id: php.adodb.qstr
+    method: { class: ADOConnection, name: qstr }
     unknown-receiver: match
     from: arg[0]
     removes: [sql]

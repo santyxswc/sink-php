@@ -546,6 +546,8 @@ func (l *lowerer) params(list *ts.Node) []ir.Param {
 				if c, ok := l.expr(d).(ir.Const); ok {
 					param.Default = &c
 				}
+			case "array_creation_expression":
+				param.Hollow = len(l.kids(d)) == 0
 			}
 		}
 		name := l.child(&p, "name")

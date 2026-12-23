@@ -25,6 +25,7 @@ const (
 	starting               // text that starts with the constant and finishes with end, which may be empty
 	listed                 // an array whose elements are among some texts, written the same way
 	typed                  // only the type
+	hollow                 // an array without elements
 )
 
 // separator joins the texts of a value that is one of several.
@@ -55,7 +56,7 @@ func (k known) typeName() string {
 	switch k.detail {
 	case typed:
 		return k.kind
-	case listed:
+	case listed, hollow:
 		return "array"
 	case starting, among:
 		return "string"
@@ -73,6 +74,9 @@ func (k known) typeName() string {
 
 // onlyType returns what is known without the value.
 func (k known) onlyType() known {
+	if k.detail == hollow {
+		return k // nothing more general is worth telling apart
+	}
 	if kind := k.typeName(); kind != "string" {
 		return known{detail: typed, kind: kind}
 	}
@@ -105,6 +109,17 @@ func (k known) text() (text string, all bool) {
 		}
 	}
 	return "", false
+}
+
+// truth returns whether a value counts as true, and whether that is known.
+func (k known) truth() (value, sure bool) {
+	switch k.detail {
+	case exactly:
+		return truth(k.c)
+	case hollow:
+		return false, true
+	}
+	return false, k.typeName() == "NULL"
 }
 
 // ending returns what the text of a value finishes with, as far as it is known.
@@ -468,6 +483,9 @@ func value(st map[cellID]known, v ir.Value) (known, bool) {
 			k, ok := st[idOf(v)]
 			return k, ok
 		}
+		if root, ok := st[idOf(v)]; ok && (root.detail == hollow || root.typeName() == "NULL") && !slices.ContainsFunc(v.Path, func(acc ir.Accessor) bool { return acc.Kind != ir.AccIndex }) {
+			return known{c: ir.Const{Kind: ir.ConstNull}}, true
+		}
 	}
 	return known{}, false
 }
@@ -595,9 +613,31 @@ func (f *folding) result(st map[cellID]known, in *ir.Instr) (known, bool) {
 			return known{detail: starting, c: ir.Str("")}, true
 		}
 	case ir.OpUnary:
-		if k, ok := arg(0); ok && in.Name == "!" && k.detail == exactly {
-			if v, sure := truth(k.c); sure {
+		if k, ok := arg(0); ok && in.Name == "!" {
+			if v, sure := k.truth(); sure {
 				return boolean(!v)
+			}
+		}
+	case ir.OpConstruct:
+		switch in.Name {
+		case "isset": // true when all are, and false as soon as one is not
+			all := true
+			for i := range in.Args {
+				switch k, ok := arg(i); {
+				case !ok:
+					all = false
+				case k.typeName() == "NULL":
+					return boolean(false)
+				}
+			}
+			if all {
+				return boolean(true)
+			}
+		case "empty":
+			if k, ok := arg(0); ok {
+				if v, sure := k.truth(); sure {
+					return boolean(!v)
+				}
 			}
 		}
 	case ir.OpBinary:
@@ -672,7 +712,7 @@ func (f *folding) list(st map[cellID]known, in *ir.Instr) known {
 		texts = append(texts, k.texts()...)
 	}
 	if len(texts) == 0 {
-		return array
+		return known{detail: hollow}
 	}
 	k := oneOf(texts)
 	if k.detail > among {
@@ -717,8 +757,8 @@ func (f *folding) rewrite(blk *ir.Block, in map[cellID]known) *ir.Block {
 	term := blk.Term
 	switch term.Kind {
 	case ir.TermBranch:
-		if k, ok := value(st, term.Cond); ok && k.detail == exactly && len(term.Succs) == 2 {
-			if v, sure := truth(k.c); sure {
+		if k, ok := value(st, term.Cond); ok && len(term.Succs) == 2 {
+			if v, sure := k.truth(); sure {
 				next := term.Succs[1]
 				if v {
 					next = term.Succs[0]
@@ -1139,10 +1179,10 @@ func (p *program) prepare(workers int) {
 }
 
 // shaped returns the function that the analysis runs on, with what PHP does
-// on its own made explicit: the calls of callbacks, the answers of a return,
+// on its own made explicit: the calls of callbacks, the elements it adds, the answers of a return,
 // what a loop leaves in an array and what is printed into a buffer.
 func (p *program) shaped(file *ir.File, fn *ir.Function) *ir.Function {
-	return p.withLoops(splitReturns(p.withBuffers(p.withoutIdleCatches(p.withCallbacks(file, fn)))))
+	return p.withLoops(splitReturns(p.withBuffers(p.withoutIdleCatches(p.withCallbacks(file, p.withAppends(fn))))))
 }
 
 // noteGlobals records the global variables that a function may write.

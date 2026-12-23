@@ -10,6 +10,7 @@ package phpfrontend
 import (
 	"bytes"
 	"math"
+	"strings"
 )
 
 // argMode says whether a Blade directive takes a parenthesised argument list.
@@ -427,12 +428,33 @@ func (t *bladeTranslator) directive(name string, span, args []byte, has bool) bo
 		t.replace(span, "<?php unset(", a, "); ?>")
 	case "php":
 		t.replace(span, "<?php ", a, "; ?>")
+	case "inject":
+		parts := t.splitArgs(args)
+		name := ""
+		if len(parts) == 2 {
+			name = strings.Trim(string(parts[0]), " \t'\"")
+		}
+		if !isVariableName(name) {
+			t.replace(span)
+			return true
+		}
+		t.replace(span, "<?php $", name, " = app(", string(parts[1]), "); ?>")
 	default:
 		// Section, stack, slot and component markers, and directives whose output is
 		// escaped or static: the content between pairs is translated in place.
 		t.replace(span)
 	}
 	return true
+}
+
+// isVariableName reports whether a text can be the name of a variable.
+func isVariableName(s string) bool {
+	for i, r := range s {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // caseLabel emits a case or default label; the first one after @switch completes the open "switch (x):" tag.

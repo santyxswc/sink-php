@@ -283,3 +283,81 @@ sanitizers:
     method: { class: Illuminate\Database\Query\Builder, name: firstWhere }
     unknown-receiver: match
     removes: all
+  # The names of columns are quoted, and the other values are bound or numbers.
+  - id: laravel.builder.order-by
+    method: { class: Illuminate\Database\Query\Builder, name: orderBy }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.order-by-desc
+    method: { class: Illuminate\Database\Query\Builder, name: orderByDesc }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.latest
+    method: { class: Illuminate\Database\Query\Builder, name: latest }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.oldest
+    method: { class: Illuminate\Database\Query\Builder, name: oldest }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-not-in
+    method: { class: Illuminate\Database\Query\Builder, name: whereNotIn }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-between
+    method: { class: Illuminate\Database\Query\Builder, name: whereBetween }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-not-between
+    method: { class: Illuminate\Database\Query\Builder, name: whereNotBetween }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-date
+    method: { class: Illuminate\Database\Query\Builder, name: whereDate }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-year
+    method: { class: Illuminate\Database\Query\Builder, name: whereYear }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-month
+    method: { class: Illuminate\Database\Query\Builder, name: whereMonth }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-day
+    method: { class: Illuminate\Database\Query\Builder, name: whereDay }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-time
+    method: { class: Illuminate\Database\Query\Builder, name: whereTime }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-like
+    method: { class: Illuminate\Database\Query\Builder, name: whereLike }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-not-like
+    method: { class: Illuminate\Database\Query\Builder, name: whereNotLike }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-not
+    method: { class: Illuminate\Database\Query\Builder, name: whereNot }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-column
+    method: { class: Illuminate\Database\Query\Builder, name: whereColumn }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.where-relation
+    method: { class: Illuminate\Database\Query\Builder, name: whereRelation }
+    unknown-receiver: match
+    removes: all
+  - id: laravel.builder.for-page
+    method: { class: Illuminate\Database\Query\Builder, name: forPage }
+    unknown-receiver: match
+    removes: all
+
+  # It throws when a path leaves the root.
+  - id: laravel.flysystem.normalize-path
+    method: { class: League\Flysystem\WhitespacePathNormalizer, name: normalizePath }
+    removes: [path]

@@ -523,6 +523,8 @@ at random, and each was read in the code along its trace. Nothing was run.
 | Sixth, seed 20261227, **two other projects again**: Kanboard 1.2.60 / phpBB 3.3.20 | after v1.0.0 | 25 / 0 | 25 (all) | 0 | 0 | 25 |
 | Seventh, seed 20261228, **two other projects again**: OpenEMR 8.6.0 / MyBB 1.8.41 | during v1.2.0 | 387 / 1542 | 30 + 30 | 1 | 1 | 58 |
 | None, OpenEMR / MyBB | v1.2.0, with the causes of the seventh sample fixed as marked below | 291 / 366 | | | | |
+| Eighth, seed 20261229, **two other projects again**: phpMyAdmin 5.2.3 / BookStack 26.12.1 | after v1.2.0 | 1050 / 7 | 30 + 7 (all) | 1 | 3 | 33 |
+| None, phpMyAdmin / BookStack | after v1.2.0, with the causes of the eighth sample fixed as marked below | 674 / 0 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -634,6 +636,24 @@ findings are still reported. OpenEMR goes from 387 findings on 188 lines to 291
 on 122, and MyBB from 1,542 on 609 lines to 366 on 146. `func_get_args()` was
 also a blind spot: what goes through it is now reported, 14 findings more in
 Piwigo, 10 in osTicket, 8 in YOURLS and 7 in Cacti.
+
+The eighth sample was drawn in the same way, from another list of 18 projects.
+**One of its 37 findings was real**, in phpMyAdmin. Three more are of low
+impact: they run the SQL that the user typed, which is what phpMyAdmin is for.
+The 95% interval goes from 0% to 14%. What the false positives had in common:
+
+| Cause in the eighth sample | State |
+|----------------------------|-------|
+| The function that escapes for SQL returns the text as it is when there is no connection to the database. No query can run then | Fixed after v1.2.0 |
+| The name of a table put between backticks, with the ones it has doubled | Fixed after v1.2.0 |
+| An element of the session is copied to itself, or its key is a setting of PHP or a property of the object, and it was taken for any element. 255 findings of phpMyAdmin | Fixed after v1.2.0 |
+| The method of an enum that gives one of its cases, the class asked to a container, `@inject` in a template, the column of `orderBy()`. The findings of BookStack | Fixed after v1.2.0 |
+| The message of an SQL error, escaped by a library that is not in the repository. 75 findings of phpMyAdmin | Open |
+
+With them fixed, 20 of the 33 false positives are gone, and the other four
+findings are still reported. phpMyAdmin goes from 1,050 findings on 56 lines to
+674 on 41. All its queries run on one line, which has most of them:
+`--format causes` says so.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

@@ -122,6 +122,7 @@ type Engine struct {
 	templates   map[matchKey][]*Template
 	guards      map[matchKey][]*Guard
 	noReturn    map[string]bool // functions that never return
+	queries     Kinds           // the kinds of the texts that a connection to a database runs
 	quoting     bool            // the model has a function that escapes for a quoted literal
 	withMethods map[string]bool // methods that add data to a rendered template
 	classes     map[string]bool // classes the model names
@@ -216,6 +217,9 @@ func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int)
 	}
 	for i := range model.Flows {
 		eng.quoting = eng.quoting || model.Flows[i].Quoted != 0
+		if f := &model.Flows[i]; eng.runs(f.Matcher.Class, f.Quoted) {
+			eng.queries |= f.Quoted
+		}
 		f := &model.Flows[i]
 		eng.flows[key(f.Matcher)] = append(eng.flows[key(f.Matcher)], f)
 	}
@@ -262,6 +266,7 @@ type outcome struct {
 // order of the program: the result does not depend on which finished first.
 func (eng *Engine) run() {
 	eng.stats.Functions = len(eng.prog.units)
+	eng.connect()
 	eng.findSharedClasses()
 	eng.findSwitches()
 	eng.resolve()

@@ -27,9 +27,45 @@ func TestSessionKeys(t *testing.T) {
 		{"another one inside", "$_SESSION['q' . $id]['name'] = $_GET['a'];\necho $_SESSION['q1']['size'];", nil},
 		{"all of it", "$_SESSION['q' . $id]['name'] = $_GET['a'];\nprint_r($_SESSION);", yes},
 		{"in a variable", "$k = 'page_' . $id; $_SESSION[$k] = $_GET['a'];\necho $_SESSION['user'];", nil},
+		{"with a setting of PHP", "function f() { $_SESSION['user'] = $_GET['a']; }\n$k = ini_get('session.upload_progress.prefix') . $id; echo $_SESSION[$k];", nil},
+		{"with a setting that is not known", "$_SESSION['user'] = $_GET['a'];\n$k = ini_get('my.prefix') . $id; echo $_SESSION[$k];", yes},
 		{"with sprintf", "$k = sprintf('page_%s', $id); $_SESSION[$k] = $_GET['a'];\necho $_SESSION['user'];", nil},
 		{"with sprintf, the same", "$k = sprintf('page_%s', $id); $_SESSION[$k] = $_GET['a'];\necho $_SESSION['page_1'];", yes},
 		{"with sprintf, from the first letter", "$k = sprintf('%s_page', $id); $_SESSION[$k] = $_GET['a'];\necho $_SESSION['user'];", yes},
+	})
+}
+
+// TestPropertyAsKey covers a key of the session that an object keeps.
+func TestPropertyAsKey(t *testing.T) {
+	yes := []string{at(4, xss)}
+	class := func(construct, more string) string {
+		return "function f() { $_SESSION['user'] = $_GET['a']; }\nclass A { private $id; function __construct($n) { " + construct + " } " + more + " function show() {\necho $_SESSION[$this->id]; } }"
+	}
+	run(t, []testCase{
+		{"the start is known", class("$this->id = 'conf' . $n;", ""), nil},
+		{"the start is the same", class("$this->id = 'us' . $n;", ""), yes},
+		{"it is not known", class("$this->id = $n;", ""), yes},
+		{"another method changes it", class("$this->id = 'conf' . $n;", "function name($n) { $this->id = $n; }"), yes},
+		{"by reference", class("$this->id = 'conf' . $n;", "function name() { preg_match('/x/', 'x', $this->id); }"), yes},
+		{"the constructor does not give it", class("", "function name() { $this->id = 'conf'; }"), yes},
+		{"another class has one", class("$this->id = 'conf' . $n;", "") + " class B { function __construct($n) { $this->id = $n; } }", nil},
+		{"of an object of another class", class("$this->id = 'conf' . $n;", "") + " class B {} function g($n) { $b = new B; $b->id = $n; }", nil},
+		{"other code changes it", class("$this->id = 'conf' . $n;", "") + " function g($a, $n) { $a->id = $n; }", yes},
+	})
+}
+
+// TestCopiedToItself covers an element that is taken out of the session, looked
+// at, and put back.
+func TestCopiedToItself(t *testing.T) {
+	const keep = "$_SESSION['name'] = $_GET['a'];\n"
+	yes := []string{at(4, xss)}
+	run(t, []testCase{
+		{"put back", keep + "function f($k) { $s = $_SESSION[$k]; $s['n'] = 1; $_SESSION[$k] = $s; }\necho $_SESSION['other'];", nil},
+		{"one level below", keep + "function f($i) { global $k; $s = $_SESSION[$k][$i]; $_SESSION[$k][$i] = $s; }\necho $_SESSION['other'];", nil},
+		{"under another key", keep + "function f($k, $j) { $s = $_SESSION[$k]; $_SESSION[$j] = $s; }\necho $_SESSION['other'];", yes},
+		{"the key changes", keep + "function f($k) { $s = $_SESSION[$k]; $k = $_GET['k']; $_SESSION[$k] = $s; }\necho $_SESSION['other'];", yes},
+		{"with something of the request", keep + "function f($k) { $s = $_SESSION[$k]; $s['n'] = $_GET['b']; $_SESSION[$k] = $s; }\necho $_SESSION['other']['n'];", yes},
+		{"read from it", keep + "function f($k) { $s = $_SESSION[$k]; $_SESSION[$k] = $s; }\necho $_SESSION['name'];", yes},
 	})
 }
 

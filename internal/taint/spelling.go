@@ -152,6 +152,7 @@ type speller struct {
 	wrote   map[*unit]map[string]bool // the variables that a file writes
 	with    map[*unit][]*unit         // a file with all that it includes
 	named   map[*ir.Instr]*naming     // what the writes by name may write
+	props   map[string]*propWrites    // what properties are given, by name; see spellprop.go
 }
 
 // findSpellings works out what the computed keys of the session may be, for
@@ -174,12 +175,12 @@ func (eng *Engine) findSpellings() {
 			if u.spelled == nil {
 				u.spelled = map[cellID][]string{}
 			}
-			u.spelled[idOf(key)] = names
+			u.spelled[keyID(key)] = names
 		}
 	}
 }
 
-// computedKeys returns the variables that a function uses as the key of an
+// computedKeys returns the variables and properties that a function uses as the key of an
 // element of the session, when not even the start of it is known.
 func (eng *Engine) computedKeys(fn *ir.Function) (keys []ir.Place) {
 	look := func(v ir.Value) {
@@ -189,8 +190,8 @@ func (eng *Engine) computedKeys(fn *ir.Function) (keys []ir.Place) {
 		}
 		for _, acc := range p.Path {
 			key, ok := acc.Key.(ir.Place)
-			if ok && acc.Kind == ir.AccIndex && acc.Name == "" && len(key.Path) == 0 &&
-				!slices.ContainsFunc(keys, func(k ir.Place) bool { return idOf(k) == idOf(key) }) {
+			if ok && acc.Kind == ir.AccIndex && acc.Name == "" && (len(key.Path) == 0 || ownProperty(key) != "") &&
+				!slices.ContainsFunc(keys, func(k ir.Place) bool { return keyID(k) == keyID(key) }) {
 				keys = append(keys, key)
 			}
 		}
@@ -349,6 +350,9 @@ func (s *speller) value(u *unit, v ir.Value, steps []string, at *frame) spelling
 	case ir.Const:
 		return constSpelling(v, steps)
 	case ir.Place:
+		if name := ownProperty(v); name != "" && len(steps) == 0 {
+			return s.property(normName(u.fn.Class), name)
+		}
 		for i := len(v.Path) - 1; i >= 0; i-- {
 			step, ok := stepOf(v.Path[i])
 			if !ok {
@@ -670,6 +674,13 @@ var mergers = map[string]bool{"array_merge": true, "array_replace": true, "array
 // listers are the functions of PHP that return a list of texts.
 var listers = map[string]bool{"explode": true, "preg_split": true, "str_split": true, "array_keys": true, "file": true}
 
+// settings are the values that PHP has for the settings that name an element
+// of the session. PHP writes the progress of an upload under the first one.
+var settings = map[string]string{
+	"session.upload_progress.prefix": "upload_progress_",
+	"session.upload_progress.name":   "PHP_SESSION_UPLOAD_PROGRESS",
+}
+
 // result returns what an instruction gives.
 func (s *speller) result(u *unit, in *ir.Instr, steps []string, at *frame) spelling {
 	switch in.Op {
@@ -772,6 +783,11 @@ func (s *speller) call(u *unit, in *ir.Instr, steps []string, at *frame) spellin
 			return s.all(u, in.Args, steps, at)
 		case s.eng.prog.builtin(in.Call) && listers[normName(in.Call.Name)] && len(steps) > 1:
 			return spelling{} // the texts have no elements
+		case s.eng.prog.builtin(in.Call) && normName(in.Call.Name) == "ini_get" && len(steps) == 0:
+			name, _ := constString(in.Args, 0)
+			if text, ok := settings[name]; ok {
+				return spelled(text)
+			}
 		}
 		return anyText
 	}

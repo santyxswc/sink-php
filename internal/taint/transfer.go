@@ -195,7 +195,7 @@ func (a *analysis) Entry() state {
 			st["$"+p.Name] = cell{whole: f}
 		}
 		if a.hasThis() {
-			st["$this"] = cell{whole: fact{{label: labelThis, kinds: a.input}}}
+			st["$this"] = a.madeWith(cell{whole: fact{{label: labelThis, kinds: a.input}}})
 		}
 	}
 	return st

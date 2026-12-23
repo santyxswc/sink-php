@@ -600,8 +600,17 @@ before any scan.
 - **The 0 of phpBB does not mean that it is clean.** The analysis does not see
   its input. phpBB reads the request with `$GLOBALS[$name]`, which is
   understood now, inside an object that comes from a container of services,
-  which is not. Kanboard gets its request from a container too, so its single
-  finding says as little.
+  which was not in v1.1.0. Kanboard gets its request from a container too, so
+  its single finding said as little.
+
+After v1.1.0 the analysis knows what a constructor takes from the request, also
+when nothing shows the object being made. phpBB goes from 0 findings to 33, and
+Kanboard from 1 to 6. At first phpBB had 112: most were gone once the default
+value of a read decided its type through two functions, as in
+`variable('id', 0)`, and once the variables that an event gets and gives back
+were not taken for any variable. No precision is given, since the tool was
+improved on them. Nine of the other eleven projects have as many findings as
+before; Cacti goes from 333 to 347, and osTicket from 681 to 688.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

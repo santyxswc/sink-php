@@ -63,6 +63,10 @@ type origin struct {
 	// keeps the data of one includer from coming out in another.
 	via *unit
 
+	// born is set in the methods of an object for what its constructor put in
+	// a field: the name of the field (see maker.go).
+	born string
+
 	// column is the column of a table the data was read back from, while
 	// it is still in the row (column.go).
 	column string

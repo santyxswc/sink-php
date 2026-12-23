@@ -7,6 +7,7 @@
 package taint
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 
@@ -38,6 +39,10 @@ func (p *program) findNamed(files []*ir.File) {
 	}
 }
 
+// likely are the superglobals that come first when a value may name several:
+// a report names the first one.
+var likely = []string{"_GET", "_POST", "_REQUEST", "_COOKIE"}
+
 // chooser finds which superglobals a value of a function may name.
 type chooser struct {
 	prog  *program
@@ -59,7 +64,15 @@ type chosen struct {
 func (p *program) named(fn *ir.Function, v ir.Value) []string {
 	c := &chooser{prog: p, fn: fn, found: map[string]bool{}, seen: map[chosen]bool{}}
 	c.value(v, false)
-	return slices.Sorted(maps.Keys(c.found))
+	rank := func(name string) int {
+		if i := slices.Index(likely, name); i >= 0 {
+			return i
+		}
+		return len(likely)
+	}
+	return slices.SortedFunc(maps.Keys(c.found), func(a, b string) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a, b))
+	})
 }
 
 func (c *chooser) value(v ir.Value, keys bool) {

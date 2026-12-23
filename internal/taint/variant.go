@@ -30,13 +30,14 @@ type choice struct {
 	param    int
 	typeOnly bool
 	keyOnly  bool // it only picks an element of an array
+	handed   bool // it matters only in a function that gets it from this one
 }
 
 // switchesOf returns the parameters of a function whose value is worth knowing:
 // it decides a branch, or is the name of a function, of a variable or of a
 // type, directly or through what is computed from it. A parameter with a
 // literal default that the function passes on counts too, as it may decide a
-// branch of the callee. Of a parameter that is only tested for its type, only
+// branch of the callee (see findSwitches for the others). Of a parameter that is only tested for its type, only
 // the type is worth knowing: the many texts a function is called with are one
 // case.
 func switchesOf(fn *ir.Function) (switches []choice) {
@@ -165,6 +166,108 @@ func foldable(in *ir.Instr) bool {
 	return false
 }
 
+// findSwitches works out the parameters worth knowing of every function. One
+// that a function only passes on is worth as much as in the function that gets
+// it: with function variable($name, $default) { return $this->read($name,
+// $default); }, it is read() that looks at the type of $default.
+func (eng *Engine) findSwitches() {
+	units := eng.prog.units
+	parallel(eng.workers, len(units), func(i int) { units[i].switches = switchesOf(units[i].source) })
+	// The parameters that go to another function as they are.
+	type handed struct {
+		by, to       *unit
+		param, given int
+	}
+	passed := make([][]handed, len(units))
+	parallel(eng.workers, len(units), func(i int) {
+		u := units[i]
+		if len(u.source.Params) == 0 || u.source.Kind == ir.FuncMain {
+			return
+		}
+		at := map[string]int{}
+		for n, p := range u.source.Params {
+			if !p.ByRef && !p.Variadic {
+				at[p.Name] = n
+			}
+		}
+		for _, blk := range u.source.Blocks {
+			for j := range blk.Instrs {
+				in := &blk.Instrs[j]
+				if in.Op != ir.OpCall {
+					continue
+				}
+				for n, v := range in.Args {
+					p, ok := v.(ir.Place)
+					if !ok || p.Root != ir.RootVar || len(p.Path) > 0 || spread(in.Call, n) {
+						continue
+					}
+					param, isParam := at[p.Name]
+					if !isParam {
+						continue
+					}
+					for _, t := range eng.prog.likely(in.Call) {
+						if given := bind(t.source, in.Call, n); len(given) == 1 {
+							passed[i] = append(passed[i], handed{u, t, param, given[0]})
+						}
+					}
+				}
+			}
+		}
+	})
+	links := slices.Concat(passed...)
+	for more := true; more; {
+		more = false
+		for _, h := range links {
+			to := slices.IndexFunc(h.to.switches, func(s choice) bool { return s.param == h.given })
+			if to < 0 {
+				continue
+			}
+			c := h.to.switches[to]
+			c.param, c.handed = h.param, true
+			own := slices.IndexFunc(h.by.switches, func(s choice) bool { return s.param == h.param })
+			switch {
+			case own < 0:
+				h.by.switches = append(h.by.switches, c)
+				slices.SortFunc(h.by.switches, func(a, b choice) int { return a.param - b.param })
+			case h.by.switches[own].handed && c.level() > h.by.switches[own].level():
+				h.by.switches[own] = c
+			default:
+				continue
+			}
+			more = true
+		}
+	}
+}
+
+// level orders what is worth knowing of a parameter, from its type to its
+// value.
+func (c choice) level() int {
+	switch {
+	case c.typeOnly:
+		return 0
+	case c.keyOnly:
+		return 1
+	}
+	return 2
+}
+
+// likely returns the functions that a call may run, by its name alone.
+func (p *program) likely(c *ir.Call) []*unit {
+	var found []*unit
+	switch c.Kind {
+	case ir.CallFunction:
+		if found = p.funcs[normName(c.NSName)]; c.NSName == "" || len(found) == 0 {
+			found = p.funcs[normName(c.Name)]
+		}
+	case ir.CallMethod, ir.CallStatic:
+		found = p.methods[strings.ToLower(c.Name)]
+	}
+	if len(found) > maxCandidates {
+		return nil
+	}
+	return found
+}
+
 // calledFunction returns the name of the function that an instruction calls,
 // when it calls one by its name.
 func calledFunction(in *ir.Instr) string {
@@ -239,16 +342,33 @@ type request struct {
 	key    string // tells it from other sets
 	consts map[string]known
 
-	// general is the same set without the names of elements. A function
-	// that gets every parameter of a request by its name is called with too
-	// many of them; what else tells its calls apart counts for more.
+	// general is a set that says less, for when the function is analyzed
+	// for too many sets of this sort already.
 	general *request
+	sort    sortOfRequest
 }
+
+// sortOfRequest tells apart the sets of constants by what they say. Each sort
+// has its own bound. A function that gets every parameter of a request by its
+// name is called with too many names; what else tells its calls apart counts
+// for more. And what matters only further on must not take the place of what
+// matters in the function itself.
+type sortOfRequest int
+
+const (
+	plainRequest  sortOfRequest = iota // without the names of elements
+	namedRequest                       // with them
+	handedRequest                      // with what the function hands to others
+	handedNamed                        // with both
+	requestSorts                       // how many sorts there are
+)
+
+// maxOf bounds how many sets of each sort a function is analyzed for.
+var maxOf = [requestSorts]int{maxVariants, maxNamed, maxVariants, maxNamed}
 
 // constants returns the constants a call gives to the parameters of a
 // function that decide a branch; the key is empty when there are none.
 func (a *analysis) constants(t *unit, in *ir.Instr) request {
-	t.study.Do(func() { t.switches = switchesOf(t.source) })
 	if len(t.switches) == 0 || t.fn.Kind == ir.FuncClosure || t.fn.Kind == ir.FuncArrow {
 		return request{}
 	}
@@ -263,22 +383,24 @@ func (a *analysis) constants(t *unit, in *ir.Instr) request {
 		}
 		given[params[0]] = v
 	}
-	r := a.given(t, given, true)
-	if r.key != "" && slices.ContainsFunc(t.switches, func(s choice) bool { return s.keyOnly }) {
-		if g := a.given(t, given, false); g.key != r.key {
-			r.general = &g
+	// From the set that says the least to the one that says the most.
+	out := a.given(t, given, plainRequest)
+	for sort := plainRequest + 1; sort < requestSorts; sort++ {
+		if r := a.given(t, given, sort); r.key != "" && r.key != out.key {
+			less := out
+			r.general, out = &less, r
 		}
 	}
-	return r
+	return out
 }
 
-// given makes the request for some arguments, with or without the names of
-// elements.
-func (a *analysis) given(t *unit, given map[int]ir.Value, names bool) request {
-	r := request{consts: map[string]known{}}
+// given makes the request of some sort for some arguments.
+func (a *analysis) given(t *unit, given map[int]ir.Value, sort sortOfRequest) request {
+	names, handed := sort == namedRequest || sort == handedNamed, sort >= handedRequest
+	r := request{consts: map[string]known{}, sort: sort}
 	var key strings.Builder
 	for _, s := range t.switches {
-		if s.keyOnly && !names {
+		if s.keyOnly && !names || s.handed && !handed {
 			key.WriteString("?\x00")
 			continue
 		}
@@ -322,10 +444,10 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 	if v, ok := t.variants[r.key]; ok {
 		return v
 	}
-	if r.general != nil && t.named >= maxNamed {
-		return eng.variant(t, *r.general)
-	}
-	if r.general == nil && len(t.variants)-t.named >= maxVariants {
+	if t.sorts[r.sort] >= maxOf[r.sort] {
+		if r.general != nil {
+			return eng.variant(t, *r.general)
+		}
 		return t
 	}
 	fn := eng.prog.withSuperglobals(eng.prog.fold(t.source, r.consts))
@@ -339,9 +461,7 @@ func (eng *Engine) variant(t *unit, r request) *unit {
 		t.variants = map[string]*unit{}
 	}
 	t.variants[r.key] = v
-	if r.general != nil {
-		t.named++
-	}
+	t.sorts[r.sort]++
 	return v
 }
 

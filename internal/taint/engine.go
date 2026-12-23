@@ -260,7 +260,9 @@ type outcome struct {
 // order of the program: the result does not depend on which finished first.
 func (eng *Engine) run() {
 	eng.stats.Functions = len(eng.prog.units)
+	eng.findSwitches()
 	eng.resolve()
+	eng.findMakers()
 	eng.findCovered()
 	eng.findDeadEnds()
 	eng.findSpellings()

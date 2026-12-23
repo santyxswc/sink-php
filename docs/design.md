@@ -676,7 +676,7 @@ The `echo` on line 4 is clean. The one on line 6 is reported, because the paths 
 | --- | --- |
 | A call to a guard of the model, `is_numeric($x)`, `Uuid::isValid($x)` | On the true edge, argument `arg` is harmless for the kinds in `removes`. |
 | Such a call compared with `true`, `false` or `1`, as in `filter_var($x, FILTER_VALIDATE_IP) === false` | The same, on the edge where the call said yes. |
-| `$x == c`, `$x === c`, and the other order | On the edge where they are equal, `$x` is the constant. It is clean for every kind. |
+| `$x == c`, `$x === c`, and the other order | On the edge where they are equal, `$x` is the constant. It is clean for every kind. An empty array, `[]`, counts as one. |
 | `$x != c`, `$x !== c`, `$x <> c` | The same, on the false edge. |
 
 A call to a function of the program is a check too, when the summary of that function says so ([Validators of the program](#validators-of-the-program)).
@@ -1129,11 +1129,11 @@ echo esc($_GET['b'], true);
 
 One summary for both calls would say that `$v` comes back as it was. When a call gives a literal to such a parameter, or leaves out one with a literal default, it uses a summary of the function with that value written in ([Constant propagation](#constant-propagation)). Only the second `echo` is reported.
 
-The parameters that get this treatment are the ones whose value decides a branch or names a function, a variable or a type, directly or through what is computed from them, and the ones with a literal default that the function passes on, as in a wrapper. If only the type of a parameter is tested (`is_int($v)`), only its type tells the calls apart: the many texts a function like `quote()` is called with are one case.
+The parameters that get this treatment are the ones whose value decides a branch or names a function, a variable or a type, directly or through what is computed from them, and the ones with a literal default that the function passes on, as in a wrapper. A parameter without a default that is only passed on counts as much as in the function that gets it: in `function variable($name, $default) { return $this->read($name, $default); }` it is `read()` that looks at the type of `$default`, so `variable('id', 0)` is a number. If only the type of a parameter is tested (`is_int($v)`), only its type tells the calls apart: the many texts a function like `quote()` is called with are one case.
 
 A constant that stands for a number is known by its value (`internal/taint/number.go`): the ones that the program defines once with `define()`, and the `FILTER_*` of PHP. So `$filter == FILTER_VALIDATE_INT` is decided when the call gives another filter, or leaves the default.
 
-A function has at most 32 such summaries, or 256 when the constants name elements of an array; later calls use the general one. Usually they only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
+A function has at most 32 such summaries, or 256 when the constants name elements of an array. The ones that count only because the function passes them on have bounds of their own, of the same size, so that they do not take the place of the others. Past a bound, a call uses a summary that says less, and in the end the general one. Usually they only serve callers: findings inside the function, and what it leaves in the session or in tables, come from the general analysis.
 
 The general analysis is left out when every call of the function goes to one of those summaries. It would add what no call does: `function save($key = 'last') { $_SESSION[$key] = $_GET['v']; }` would write to every element of the session. Then the findings and the stores come from the summaries. A function keeps its general analysis when a call may be hidden: its name is a text somewhere in the program, a method of that name is called on an object that is not known, or its class calls `$this->$name()` with enough arguments. A branch that no call takes is not reported.
 
@@ -1150,7 +1150,7 @@ The general analysis is left out when every call of the function goes to one of 
 | `f()` | Functions of the program with that name. In a namespace the namespaced candidate comes first, then the global one. If several files declare the name, those of the calling file win, and code outside the tests does not call the ones in `tests/`, `test/` or `*Test.php`. |
 | `C::m()`, `new C`, receiver of known class | The method of the class or, failing that, the nearest inherited one. |
 | `$f()`, where `$f` is a variable that is only ever assigned one closure of the function, or the temporary that creates it | That closure. |
-| receiver whose class is an interface, an abstract class without the method, or a class that the program does not declare | The methods with that name of the classes of the program that inherit from it, if there are at most 3. The callee is guessed. |
+| receiver whose class is an interface, an abstract class without the method, or a class that the program does not declare | The methods with that name of the classes of the program that inherit from it, if there are at most 3; those of the tests of the program are left out. The callee is guessed, unless the program declares the class and only one implements it. |
 | `$x->m()`, class unknown | Every method of the program called `m`, if there are at most 3 and the name does not start with `__`. Static methods and those that take fewer arguments are left out. The callee is guessed, so the model is applied as well. |
 
 The class of a receiver is known when it is `$this`, a variable that only ever holds one class, a property with a declared type, or the result of a function or method that declares what it returns. When the object is not known, the result still has a class if every method of the program with that name declares the same one, except for the methods that the database classes of PHP have too. This follows chains: with `function DB(): Database`, `DB()->query($q)` runs `Database::query()` and no other `query()`. A property declared as `Nette\Database\Connection`, which is not in the program, is not taken for a class of the program with the same methods. The result of a `prepare()` that the program does not declare is a statement.
@@ -1291,6 +1291,20 @@ g.php:6:5: Untrusted data from `$_GET["n"]` reaches `echo` [php/reflected-xss]
 
 **Fixpoint over the program.** Before the analysis, `resolve` (`internal/taint/schedule.go`) works out which functions each call may run and which files each include may load. This does not depend on the flow, so the call graph is complete from the start, with a unit for each set of constants a function is called with. `run` then analyzes every unit, and compares its new summary with the old one. Traces are not compared, because they explain a flow and do not change it. If the summary changed, every unit that uses it is analyzed again. The same happens to the files and closures that a unit hands taint to, when their captured state grows, and to the readers of the global store when it grows. Summaries only grow, so the process ends. As a defence, a unit is analyzed at most 48 times; a unit that is still waiting after that keeps its last results and is counted in `Stats.NotSettled`.
 
+**What a constructor takes from the request.** The code is `internal/taint/maker.go`. An application often gets its objects from a container of services, or makes them with `new $class()`:
+
+```php
+class Request {
+  function __construct() { $this->get = $_GET; }
+  function param($name) { return $this->get[$name]; }
+}
+echo $container->get('request')->param('q');
+```
+
+No caller can tell what is in the object. But a constructor always runs before the methods, so on entry to a method `$this` also holds the real taint that the summary of the constructor says it puts in each property. The trace says so in a step of its own. What the constructor stores from its parameters is not known, and adds nothing. The taint is marked with the property that it is in, so that a method that leaves it there is not taken for one that puts it there. An object that is followed from its `new` holds the same data from the same source, and is reported once.
+
+**Variables that go through an event.** The code is `internal/taint/event.go`. In `extract($events->trigger('name', compact('a', 'b')))` an application lets its extensions change some of its variables. The `extract()` is left out: `$a` and `$b` keep what they had, and no other variable is written. What a listener adds from the request on its own is lost.
+
 **Tests of the program.** The code is `internal/taint/tests.go`. A unit test builds the objects of an application and calls its methods, and that joins parts that no request joins that way. So what a test does to other files does not count: the findings that its calls bring about, what it keeps in the session, in tables or in globals, and the variables that a file it includes starts with. A finding that begins or ends in the file of the test is reported, because that file may be reached by its address.
 
 A test is a file in a directory `test` or `tests`, or with a name such as `LoginTest.php`. The directory that all the scanned files share does not count, so a program kept in `/srv/test/` is not taken for tests. When all the files are tests, none is set apart. What is lost: a real flow that is only seen through a test, because the application joins the same objects in a way that the analysis does not follow, such as a container of services.
@@ -1424,7 +1438,7 @@ callee.php:4:3: Untrusted data from `$_POST["m"]` reaches `echo` [php/reflected-
 * **Quoting context is read only where a string is built.** `.`, `.=` and interpolation place an escaped value; `sprintf`, `vsprintf`, `str_replace` and `strtr` do not. The other limits are in [Quoting context](#quoting-context).
 * **`+` on arrays is clean.** Binary operators give clean data, although `+` joins arrays.
 * **No aliasing.** `$b =& $a` is a copy at that point. A later write through one name is not seen through the other. Assigning an object copies its cell.
-* **Objects that a container makes.** What a constructor puts in its object is known where the analysis sees `new`. When the object comes from a container of services, as in `$container->get('request')`, its fields start clean, and an application that reads the whole request through such an object gives almost no findings. phpBB and Kanboard are written that way ([evaluation](evaluation.md#large-real-projects)).
+* **What an object is given outside its constructor, when nothing shows it being made.** Of an object from a container of services, only what its constructor takes from the request is known ([Calls and summaries](#calls-and-summaries)). What another method puts in it (`$request->setParams($_GET)`) is known only where the object is followed.
 * **Three levels of fields.** `$a['w']['x']['y']['z']` and `$a['w']['x']['y']['t']` are one field ([Abstract values](#abstract-values)).
 * **Callbacks that are not named in the code.** A closure kept in an array or a property, or received as a parameter, is not followed ([Callbacks](#calls-and-summaries)), and neither is one given to a method of a library, such as `$collection->map()`. Data a closure captures that depends on the parameters of the creating function is dropped.
 **The session.** `$_SESSION` outlives the request: one script keeps a value in it and another script, run by a later request, reads it. The analysis has a store for it, with one entry for each element and one for the variable as a whole. Request data written to `$_SESSION['k']`, in any function of any file, goes to the entry `k`. A read of `$_SESSION['k']` sees what the code before it wrote in the same function, joined with the entry `k` of the store; a read with a key that is not written in the code sees every entry. The trace goes from the source in the script that kept the value to the sink in the script that read it.

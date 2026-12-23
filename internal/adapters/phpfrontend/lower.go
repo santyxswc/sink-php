@@ -50,6 +50,7 @@ type builder struct {
 	loops  []loopCtx
 	tries  []tryCtx
 	labels map[string]int
+	start  uint // offset of the function in the file
 }
 
 // newBlock adds an empty block. It inherits the handlers of the protected
@@ -150,6 +151,9 @@ type lowerer struct {
 	// errorsDone records the ERROR nodes already lowered, by start offset.
 	hasErrors  bool
 	errorsDone map[uint]bool
+
+	scripts     []scriptTag // see findScripts
+	scriptsRead bool
 }
 
 func (l *lowerer) lowerFile(root *ts.Node) {
@@ -303,7 +307,8 @@ func (l *lowerer) opaque(n *ts.Node) ir.Value {
 		if l.isShortEcho(n) {
 			// "<?= $a, $b ?>" is valid PHP that the grammar reports as
 			// an error; what follows the tag is still what is echoed.
-			l.b.emit(ir.Instr{Op: ir.OpConstruct, Name: "echo", Args: l.operandsOf(n, nil), Span: l.span(n)})
+			args := l.operandsOf(n, nil)
+			l.b.emit(ir.Instr{Op: ir.OpConstruct, Name: "echo", Args: args, Script: l.inScript(args, n.StartByte()), Span: l.span(n)})
 			return ir.Null
 		}
 	}
@@ -584,7 +589,7 @@ func (l *lowerer) function(n *ts.Node, name string, kind ir.FuncKind, static boo
 	}
 
 	saved := l.b
-	l.b = &builder{fn: fn}
+	l.b = &builder{fn: fn, start: n.StartByte()}
 	l.b.cur = l.b.newBlock()
 	for _, p := range fn.Params {
 		if p.Promoted {

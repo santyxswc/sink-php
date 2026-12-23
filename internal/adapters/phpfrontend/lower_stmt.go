@@ -65,14 +65,14 @@ func (l *lowerer) stmt(n *ts.Node) {
 			return
 		}
 		if l.isShortEcho(n) {
-			l.echo(&ks[0], l.span(n))
+			l.echo(&ks[0], n)
 			return
 		}
 		l.expr(&ks[0])
 
 	case "echo_statement":
 		if ks := l.kids(n); len(ks) > 0 {
-			l.echo(&ks[0], l.span(n))
+			l.echo(&ks[0], n)
 		}
 
 	case "if_statement":
@@ -291,7 +291,7 @@ func (l *lowerer) namedClass(n *ts.Node, kind ir.ClassKind) {
 
 // echo lowers the operands of echo, which the grammar nests as a
 // right-leaning sequence.
-func (l *lowerer) echo(operand *ts.Node, span ir.Span) {
+func (l *lowerer) echo(operand, n *ts.Node) {
 	var args []ir.Value
 	for operand != nil && l.kind(operand) == "sequence_expression" {
 		ks := l.kids(operand)
@@ -307,7 +307,7 @@ func (l *lowerer) echo(operand *ts.Node, span ir.Span) {
 	if operand != nil {
 		args = append(args, l.expr(operand))
 	}
-	l.b.emit(ir.Instr{Op: ir.OpConstruct, Name: "echo", Args: args, Span: span})
+	l.b.emit(ir.Instr{Op: ir.OpConstruct, Name: "echo", Args: args, Script: l.inScript(args, n.StartByte()), Span: l.span(n)})
 }
 
 // exit lowers exit and die: the construct, then the end of the script.

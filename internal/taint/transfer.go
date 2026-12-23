@@ -1488,7 +1488,11 @@ func (a *analysis) checkSinks(in *ir.Instr, k matchKey, match func(*Matcher) boo
 			indexes = argsAt(in, s.Arg.Index, s.Param)
 		}
 		for _, j := range indexes {
-			a.hit(in.Span, args[j], s.Kind, desc)
+			f := args[j]
+			if !in.Script {
+				f = f.outsideScripts(s.Kind & a.eng.model.Response)
+			}
+			a.hit(in.Span, f, s.Kind, desc)
 		}
 	}
 }
@@ -1805,6 +1809,9 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 		gone, quoted := a.replaced(in, k, fl.From)
 		if k.kind == MatchFunction && unescapes[k.name] {
 			from = from.unescape()
+		}
+		if fl.Script != 0 && !a.keepsTags(in) {
+			quoted |= fl.Script
 		}
 		from = from.without(fl.Removes | a.filtered(in) | gone).escape(fl.Quoted | quoted)
 		if !keepsColumns(k, in) {

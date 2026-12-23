@@ -740,8 +740,9 @@ func (l *lifter) passes(st lifts, in *ir.Instr, name string, to Position) (out l
 	return out
 }
 
-// unescapes are the functions that undo the escaping for a quoted literal.
-var unescapes = map[string]bool{"stripslashes": true, "stripcslashes": true}
+// unescapes are the functions that undo the escaping for a quoted literal or
+// for a script.
+var unescapes = map[string]bool{"stripslashes": true, "stripcslashes": true, "json_decode": true}
 
 // onlyGone leaves out the kinds that are only escaped.
 func onlyGone(k Kinds) Kinds { return k&plainKinds | k&plainKinds<<escapedShift }

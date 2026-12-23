@@ -151,7 +151,8 @@ func (l *lowerer) expr(n *ts.Node) ir.Value {
 		if ks := l.kids(n); len(ks) > 0 {
 			args = append(args, l.expr(&ks[0]))
 		}
-		return l.emitTemp(ir.Instr{Op: ir.OpConstruct, Name: name, Args: args, Span: span})
+		script := name == "print" && l.inScript(args, n.StartByte())
+		return l.emitTemp(ir.Instr{Op: ir.OpConstruct, Name: name, Args: args, Script: script, Span: span})
 
 	case "include_expression", "include_once_expression", "require_expression", "require_once_expression":
 		ks := l.kids(n)

@@ -161,6 +161,10 @@ type Flow struct {
 	// between quotes and as dangerous as before outside them.
 	Quoted Kinds
 
+	// Script are the kinds that are harmless in a script of the page and
+	// outside quotes, as json_encode leaves a value.
+	Script Kinds
+
 	When Condition
 }
 
@@ -366,7 +370,7 @@ func (m *Model) Validate() error {
 		if f.To.Kind != PosReturn && f.To.Kind != PosReceiver && f.To.Kind != PosArg || f.To.Index < 0 {
 			return fmt.Errorf("%s: a flow ends at the return value, the receiver or an argument passed by reference", f.ID)
 		}
-		if !all.Has(f.Removes) || !all.Has(f.Quoted) {
+		if !all.Has(f.Removes) || !all.Has(f.Quoted) || !all.Has(f.Script) {
 			return fmt.Errorf("%s: a flow removes only declared kinds", f.ID)
 		}
 	}

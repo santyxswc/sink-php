@@ -165,6 +165,10 @@ type Instr struct {
 	Call *Call   // OpCall only
 	Func int     // OpClosure: index of the closure in File.Functions
 	Span Span
+
+	// Script is set on an echo or print whose values, other than constants,
+	// stand in a script of the page and outside quotes.
+	Script bool
 }
 
 // CallKind tells how the callee of a call is named.

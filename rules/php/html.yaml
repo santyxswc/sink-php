@@ -44,6 +44,13 @@ sanitizers:
     function: htmlentities
     from: arg[0]
     removes: [html]
+  # The text of a value in JSON is safe in a script of the page, where / is
+  # written \/ and </script> does not end it, and nowhere else in the page.
+  - id: php.json-encode
+    function: json_encode
+    from: arg[0]
+    removes: [html]
+    within: script
   # highlight_string returns the code as HTML, with its text escaped.
   - id: php.highlight-string
     function: highlight_string

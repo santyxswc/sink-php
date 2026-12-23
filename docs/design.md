@@ -1163,6 +1163,16 @@ The class of a receiver is known when it is `$this`, a variable that only ever h
 
 **Groups of a match.** `preg_match('/^(\d+)-(.*)$/', $x, $m)` fills `$m` with one text for each group. When the pattern is a constant, the code (`internal/taint/capture.go`) reads what each group can hold: `$m[1]` is only digits and is clean, `$m[2]` and the whole match `$m[0]` keep the taint. A pattern with something the reader does not follow (named groups, references, inline options) leaves everything in `$m` tainted, as before.
 
+**Keys of a list.** Where `isset($list[$x])` holds, `$x` is one of the keys of `$list` and is clean. The list must be a variable of the function whose keys carry no request data and do not come from a parameter. A property, a global variable, the session or the request do not count: code that is not seen here may write their keys.
+
+**Checks of the request in another function.** The request is the same everywhere, so `check_id(); echo $_GET['id'];` is safe when `check_id()` ends the script unless `$_GET['id']` is a number. The summary of a function says three things about the elements of the request with a key fixed in the code (`internal/taint/settle.go`):
+
+* What every return leaves checked, told apart by whether the function returns something true or something false. The caller applies it as a check of its own, to what it reads and to what other functions read for it: after `filter('id')`, `get('id')` returns the checked value.
+* Which elements it gives request data to again. The caller forgets what it knew of them.
+* Which elements it gives the value of a parameter to, as `function set($n, $v) { $_GET[$n] = $v; }` does. The caller treats the call as that assignment.
+
+A value that an earlier request kept is not covered by a check of this one. An element whose key is not a constant, once the constants of the call are written in, is not followed.
+
 **Empty values.** On the ways where `empty($x)`, `!$x`, `!isset($x)` or `$x == ''` holds, `$x` is clean: `""`, `"0"`, `0`, `false`, `null` and `[]` do no harm.
 
 **Checks on a copy.** After `$v = $_GET['id']`, a check on one of them counts for the other until either is written. The state keeps, for each such pair, whether "what `$v` passes, `$_GET['id']` passes" holds. It also holds where `$_GET['id']` is not set, so `$v = null; if (isset($_GET['id'])) { $v = $_GET['id']; }` keeps it after the two ways join. The code is `internal/taint/copy.go`.
@@ -1172,6 +1182,8 @@ The class of a receiver is known when it is `$this`, a variable that only ever h
 **Checks by name.** The summary of a function says which elements of its parameters every return has seen checked. With the function analyzed for each name it is given, `check('id', $_GET, '/^\d+$/')` makes `$_GET['id']` clean and no other. A function is analyzed for up to 256 names. After that, the calls are told apart by the rest of their constants only.
 
 **Patterns in constants.** A constant of the program that holds a regular expression, declared with `define()` or `const`, is written where it is used. Other constants are not: many are settings, and `define('DB', 'mysql')` must not turn the code for other databases into code that never runs. A constant with two values is not used either.
+
+**Constants of a class.** A class constant that holds a text, `User::KEY`, is written where it is the key of an element or an argument of a call (`internal/taint/label.go`), so that `$_SESSION[User::KEY]` is one element and not any of them. It is left as a name when a class below gives it another value, since `static::KEY` may be either.
 
 **Arrays out of arrays.** `array_merge($page, ['id' => $id])` keeps the fields of its arguments apart, and so do `array_replace()`, `array_filter()`, `array_unique()`, `array_slice()`, `array_reverse()` and the functions for the difference and the intersection (`keepers` in `internal/taint/array.go`). Where PHP numbers the elements again, a key that is a number becomes one that is not known. When the array is a parameter of the function that calls them, its fields are not known there, and the result has the taint of all of it.
 
@@ -1440,9 +1452,11 @@ use.php:6:1: Untrusted data from `$_POST["id"]` reaches `mysqli_query()` [php/sq
 
 The store only grows, and the units that read it are analyzed again when it does. Unlike a variable, it has no bound on the elements it tells apart: an application keeps many values in its session, and one of them must not taint the rest. When a key is put together and its start is known, as in `$_SESSION['page_' . $id]` or `sprintf('page_%d', $id)`, the entry is kept under that start. It is read by the keys that start so and by the ones that are not known, and not by `$_SESSION['user']`.
 
+**What a function keeps.** `function remember($v) { $_SESSION['v'] = $v; }` keeps whatever its callers give it. The summary of the function has a list of deposits (`internal/taint/deposit.go`): an input, the element of the session or the column of the table where it ends, and the kinds that are left. Each call puts there what it passes, and a caller that only passes on its own parameter gets the deposit in its own summary. At most 128 deposits are kept for one function (`maxDeposits`).
+
 Its limits:
 
-* Only data whose source is known where it is written is kept. A function that stores one of its parameters, `function remember($v) { $_SESSION['v'] = $v; }`, keeps nothing, whatever its callers pass.
+* What a function keeps from its parameters (below) reaches the store only when the element is known. `function set($k, $v) { $_SESSION[$k] = $v; }` counts for a call that gives the key as a constant, and not for one that computes it: it would make every element hold what one caller gave.
 * The order of requests is not known. A value kept by a script that can only run after the one that reads it is reported all the same, and `unset($_SESSION['k'])` in another script removes nothing.
 * An object kept in the session is one value. If any request data is stored in the object, every read of the object from the session is tainted.
 * The session helpers of a framework, such as `session()` and `$request->session()` in Laravel, are not part of the store.

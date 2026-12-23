@@ -130,6 +130,7 @@ func (a *analysis) answers(e *env, blk *ir.Block) {
 		}
 		checks = a.refinements(blk, def, holds)
 	}
+	a.settles(e, checks, yes, no)
 	for i, p := range a.fn.Params {
 		left := a.all
 		kept := !p.ByRef && !p.Variadic && !a.reassigned[p.Name] && !scalarType(p.Type)
@@ -199,6 +200,11 @@ func (a *analysis) accepted(in *ir.Instr) []refinement {
 		return nil
 	}
 	var out []refinement
+	for _, s := range settledChecks(targets) {
+		if kinds := a.all &^ s.left.either(); kinds != 0 {
+			out = append(out, refinement{place: s.place, kinds: kinds, given: givenTo(targets, in, s.place), span: in.Span})
+		}
+	}
 	for j, v := range in.Args {
 		// What a method does to its object is not ordered against this.
 		p, ok := checkable(v)

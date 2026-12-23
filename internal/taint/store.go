@@ -419,7 +419,7 @@ func (a *analysis) runQuery(e *env, in *ir.Instr, arg, params ir.Value) fact {
 			}
 			f := rows.whole
 			if q.all {
-				for _, name := range sortedKeys(rows.fields) {
+				for _, name := range rows.names {
 					as := name
 					if q.renamed {
 						as = ""
@@ -487,7 +487,12 @@ func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact, 
 			}
 			f = join(f, got)
 		}
-		f = a.storedForm(f).step(a.path, in.Span, "stored in the table `"+q.tables[0]+"`")
+		if f = f.step(a.path, in.Span, "stored in the table `"+q.tables[0]+"`"); col.name != "" {
+			a.shelve(shelf{name, col.name}, f)
+			a.deposits(shelf{name, col.name}, f, "the table `"+q.tables[0]+"`")
+			continue
+		}
+		f = a.storedForm(f)
 		if len(f) == 0 {
 			continue
 		}
@@ -496,10 +501,6 @@ func (a *analysis) keepRows(in *ir.Instr, q *query, read func(queryValue) fact, 
 		}
 		if a.kept[name] == nil {
 			a.kept[name] = &kept{}
-		}
-		if col.name != "" {
-			a.kept[name].add(col.name, f)
-			continue
 		}
 		for _, it := range f {
 			column := it.from.column

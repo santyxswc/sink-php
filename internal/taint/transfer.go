@@ -46,6 +46,10 @@ type analysis struct {
 	slots      []slot
 	slotLabels map[slot]int
 	draft      draft
+	first      bool              // the block being reported is the one that every call runs
+	settledBy  map[string]answer // what the returns seen so far leave in the elements of the request (see settle.go)
+	filledBy   map[string]filled
+	stirredBy  map[string]stirred
 	passedBy   []passedPlace // the elements of the parameters that every return has seen checked
 	answered   []answer      // what the returns say about each parameter
 
@@ -128,6 +132,7 @@ func (a *analysis) run() outcome {
 		}
 		e := &env{m: in[i]}
 		a.liftedAt(blk)
+		a.first = blk.ID == 0
 		for j := range blk.Instrs {
 			a.instr(e, &blk.Instrs[j])
 		}
@@ -139,9 +144,9 @@ func (a *analysis) run() outcome {
 	}
 	coarse := a.u.coarse || len(a.draft.moves) > maxMoves
 	sum := a.draft.finish(coarse)
-	sum.passed = a.passedBy
+	sum.passed, sum.requests = a.passedBy, a.requests()
 	if sum.answers = a.answered; err != nil {
-		sum.passed = nil
+		sum.passed, sum.requests.settles = nil, nil
 		sum.answers = make([]answer, len(a.fn.Params))
 		for i := range sum.answers {
 			sum.answers[i] = answer{a.all, a.all}
@@ -744,10 +749,14 @@ func (a *analysis) write(e *env, dst ir.Place, f fact, span ir.Span) {
 		// A source cannot be made dirtier, but a clean value stored in
 		// one of its elements replaces what the request sent.
 		if sourceElement(a, dst) {
+			if len(f) > 0 && itself(dst, f) {
+				return
+			}
 			if len(f) == 0 {
 				e.set(guardPrefix+dst.String(), guardCell(a.all))
+				a.takeOut(e, dst)
 			} else {
-				e.set(guardPrefix+dst.String(), cell{})
+				a.puts(e, dst, f)
 			}
 			a.forget(e, dst)
 		}
@@ -823,29 +832,21 @@ func (a *analysis) keptApart(dst ir.Place) bool {
 	return dst.Root == ir.RootVar && a.eng.stores[dst.Name] && strings.Contains(storedName(dst.Path), startOnly)
 }
 
-// keep records the request data written to a variable that outlives the
-// request, for the scripts that read it later. Only data whose source is
-// known here is kept: what a function stores from its parameters is not
-// followed to its callers.
+// keep records what is written to a variable that outlives the request, for
+// the scripts that read it later.
 func (a *analysis) keep(dst ir.Place, f fact) {
-	if !a.report || dst.Root != ir.RootVar || !a.eng.stores[dst.Name] {
-		return
-	}
-	f = f.sourced(a.all)
-	if len(f) == 0 {
+	if !a.report || len(f) == 0 || dst.Root != ir.RootVar || !a.eng.stores[dst.Name] {
 		return
 	}
 	name := storedName(dst.Path)
 	if name == "" || depth(name) < len(dst.Path) {
 		f = f.loosen()
 	}
-	if a.kept == nil {
-		a.kept = map[string]*kept{}
+	to, label := shelf{dst.Name, name}, "`"+shown(dst)+"`"
+	a.shelve(to, f)
+	if name != "" && !slices.ContainsFunc(dst.Path[depth(name):], func(acc ir.Accessor) bool { return acc.Key != nil }) {
+		a.deposits(to, f, label)
 	}
-	if a.kept[dst.Name] == nil {
-		a.kept[dst.Name] = &kept{}
-	}
-	a.kept[dst.Name].add(name, f)
 }
 
 // weakWrite adds taint to a place without removing any: used for the
@@ -1639,8 +1640,11 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		return
 	}
 	a.passBack(e, in, out.changed, !guessed)
+	a.rewrites(e, in, targets, args)
 	for _, r := range a.accepted(in) {
-		a.learn(e, &r)
+		if len(r.given) == 0 || a.trusts(e, &r) {
+			a.learn(e, &r)
+		}
 	}
 	a.setObject(e, in, out.result)
 }

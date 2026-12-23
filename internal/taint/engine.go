@@ -9,6 +9,7 @@ package taint
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -417,6 +418,7 @@ func (eng *Engine) merge(u *unit, a *outcome) {
 type kept struct {
 	whole  fact
 	fields map[string]fact
+	names  []string // of the fields, sorted
 }
 
 // add joins a fact into an element, or into the whole when name is empty.
@@ -429,6 +431,10 @@ func (k *kept) add(name string, f fact) bool {
 	if k.fields == nil {
 		k.fields = map[string]fact{}
 	}
+	if _, has := k.fields[name]; !has {
+		at, _ := slices.BinarySearch(k.names, name)
+		k.names = slices.Insert(k.names, at, name)
+	}
 	merged, grew := union(k.fields[name], f)
 	k.fields[name] = merged
 	return grew
@@ -437,7 +443,7 @@ func (k *kept) add(name string, f fact) bool {
 // merge joins another store into this one and reports whether it grew.
 func (k *kept) merge(o *kept) bool {
 	grew := k.add("", o.whole)
-	for _, name := range sortedKeys(o.fields) {
+	for _, name := range o.names {
 		if k.add(name, o.fields[name]) {
 			grew = true
 		}
@@ -456,7 +462,7 @@ func (k *kept) read(name string, known bool) fact {
 		for base, ok := outer(name); ok; base, ok = outer(base) {
 			out = join(out, k.fields[base].under(below(name, depth(base))))
 		}
-		for _, n := range sortedKeys(k.fields) {
+		for _, n := range k.names {
 			switch {
 			case n == name:
 				out = join(out, k.fields[n])
@@ -467,7 +473,7 @@ func (k *kept) read(name string, known bool) fact {
 		return out
 	}
 	out := k.whole
-	for _, n := range sortedKeys(k.fields) {
+	for _, n := range k.names {
 		out = join(out, k.fields[n].loosen())
 	}
 	return out
@@ -504,7 +510,7 @@ func (k *kept) inside(name string) fact {
 		return nil
 	}
 	var out fact
-	for _, n := range sortedKeys(k.fields) {
+	for _, n := range k.names {
 		if within(n, name) {
 			out = join(out, k.fields[n].loosen())
 		}

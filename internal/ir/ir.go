@@ -343,6 +343,10 @@ type File struct {
 	// it is without its namespace, or "A\C::B" for the one of a class.
 	Texts map[string]string
 
+	// Numbers has every constant that const declares, by the same names: the
+	// whole number it is given, in decimal, or "" when it is something else.
+	Numbers map[string]string
+
 	Lines        int
 	ErrorNodes   int // subtrees the parser could not understand
 	MissingNodes int // tokens the parser had to invent to recover

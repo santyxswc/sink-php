@@ -25,6 +25,7 @@ const markStep = 256
 // every markStep bytes, and answers each question from the nearest entry.
 type positioner struct {
 	src   []byte
+	plain bool  // every byte is a character of its own; known once marks is there
 	marks []int // marks[i] is the number of code points that start in src[:i*markStep]
 }
 
@@ -53,6 +54,10 @@ func (p *positioner) before(offset uint) int {
 			}
 			n += starts(p.src[at : at+markStep])
 		}
+		p.plain = n+starts(p.src[(len(p.marks)-1)*markStep:]) == len(p.src)
+	}
+	if p.plain {
+		return int(offset) // #nosec G115 -- bounded by the file size limit
 	}
 	i := offset / markStep
 	return p.marks[i] + starts(p.src[i*markStep:offset])

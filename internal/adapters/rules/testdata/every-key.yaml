@@ -1,0 +1,90 @@
+# A rule file of version 1 with every key of the format. It must load in every
+# release before 2.0 (docs/compatibility.md).
+version: 1
+
+kinds:
+  - id: acme-ldap
+    description: Reaches an LDAP filter
+
+rules:
+  - id: acme/ldap-injection
+    kind: acme-ldap
+    name: LdapInjection
+    message: Request data is used to build an LDAP filter
+    description: The filter is built with data of the request.
+    help: Escape the value before it reaches the filter.
+    cwe: CWE-90
+    security-severity: "7.5"
+    precision: medium
+    level: warning
+
+sources:
+  - id: acme.variable
+    variable: [$_ACME, $_ACME_TOO]
+    keys: [NAME, X_*]
+    kinds: [acme-ldap]
+  - id: acme.call
+    function: acme_read
+    arg: 0
+    equals: acme://input
+  - id: acme.method
+    method: { class: Acme\Request, name: value }
+    unknown-receiver: match
+    kinds: all
+
+sinks:
+  - id: acme.search
+    function: acme_search
+    arg: 1
+    param: filter
+    kind: acme-ldap
+    result: rows
+  - id: acme.print
+    function: acme_print
+    arg: 0
+    kind: html
+    unless-true: 1
+  - id: acme.echo
+    construct: echo
+    arg: all
+    kind: acme-ldap
+
+sanitizers:
+  - id: acme.escape
+    function: acme_escape
+    from: arg[0]
+    to: return
+    removes: [acme-ldap]
+    within: quotes
+  - id: acme.filter
+    method: { class: Acme\Filter, name: run }
+    from: arg[*]
+    removes: all
+    when: { arg: 1, is: [ACME_INT, text] }
+
+propagators:
+  - id: acme.fill
+    function: acme_fill
+    from: arg[0]
+    to: arg[1]
+  - id: acme.add
+    method: { class: Acme\Query, name: add }
+    from: arg[0]
+    to: receiver
+
+guards:
+  - id: acme.allowed
+    function: acme_allowed
+    arg: 0
+    trusted: [1]
+    removes: all
+  - id: acme.matches
+    function: acme_matches
+    arg: 1
+    safe-pattern: 0
+    removes: [acme-ldap]
+  - id: acme.valid
+    method: { class: Acme\Id, name: valid }
+    arg: 0
+    when: { arg: 1, is: [STRICT] }
+    removes: all

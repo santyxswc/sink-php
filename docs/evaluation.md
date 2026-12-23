@@ -518,6 +518,7 @@ at random, and each was read in the code along its trace. Nothing was run.
 | Fifth, seed 20261226, **two other projects again**: Cacti 1.2.31 / osTicket 1.18.5 | during v0.8.0, with the causes of the fourth sample fixed as marked below | 2083 / 3559 | 30 + 30 | 0 | 0 | 60 |
 | None, Cacti / osTicket | v0.8.0, with the causes of the fifth sample fixed as marked below | 400 / 675 | | | | |
 | None | v0.8.0 | 35 / 56 | | | | |
+| None, Cacti / osTicket | v1.0.0, see below | 526 / 681 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -566,6 +567,14 @@ After those changes, 34 of the 60 are gone, 17 are still reported on the same
 line from another source, and 9 are as they were. The two projects went from
 5,642 findings to 1,075. No precision is given for that version: it was
 improved on this sample.
+
+In v1.0.0 the analysis learned two things that pull in opposite directions.
+It reads checks of the request made in another function, and what a function
+keeps in the session or in a table from its parameters. On Cacti the first
+removes the findings of 50 lines; 12 of them were read, and each has a check of
+the same element earlier in its file. The second adds no new line there, but it lists more sources for the
+lines that were already reported: 339 lines become 289, and 400 findings become
+526. osTicket goes from 287 lines to 289, and FreshRSS from 34 to 42.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

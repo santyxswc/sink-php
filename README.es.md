@@ -6,7 +6,7 @@ Análisis de taint interprocedimental para PHP y Laravel, distribuido como un ú
 
 El nombre viene del análisis de taint: un *sink* (sumidero) es la función peligrosa a la que nunca debe llegar un dato no confiable.
 
-> **Estado: pre-1.0.** Hoy sigue datos no confiables entre funciones, métodos y archivos, entiende Laravel y Blade, reporta siete tipos de falla con su traza completa y se integra a CI con SARIF y una GitHub Action. Las reglas y la salida todavía pueden cambiar antes de la 1.0.
+> **Estado: 1.0.** Sigue datos no confiables entre funciones, métodos y archivos, entiende Laravel y Blade, reporta siete tipos de falla con su traza completa y se integra a CI con SARIF y una GitHub Action. Los comandos, los archivos de reglas y la salida SARIF [se mantienen compatibles hasta la 2.0](docs/compatibility.md).
 
 ![sink-php reporta un XSS almacenado que cruza dos archivos y una tabla, y no reporta nada cuando la salida se escapa](docs/demo/demo.gif)
 
@@ -192,7 +192,7 @@ Las decisiones que dan forma al análisis:
 
 ## Resultados
 
-Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en unos 3 segundos con unos 950 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
+Cada hallazgo en DVWA se revisó a mano. La precisión, la cobertura (recall) y la causa de cada fallo se publican en [docs/evaluation.md](docs/evaluation.md). En rendimiento, el código fuente del framework Laravel (3.217 archivos, unas 590.000 líneas) se escanea en unos 2,5 segundos con unos 950 MB en un equipo de escritorio de 8 núcleos, con 0 hallazgos.
 
 Psalm 7.44.0 y Semgrep Community Edition 1.190.0 se ejecutaron sobre el mismo commit de DVWA y se puntuaron contra una misma lista de 65 ubicaciones vulnerables, leídas a mano. Precisión y cobertura (recall): sink-php 84,9% y 95,4%, Psalm 53,2% y 38,5%, Semgrep CE 71,4% y 30,8%. Ni Psalm ni Semgrep CE reportan una ubicación de la lista que sink-php no encuentre; las tres que sink-php no encuentra son XSS de DOM, que ninguna de las herramientas reporta. Un escaneo de DVWA tarda 0,08 s con sink-php, 2,1 s con Semgrep CE y 8,6 s con Psalm (mediana de tres ejecuciones). DVWA es además el objetivo contra el que sink-php se fue mejorando, versión tras versión, así que su recall ahí es una cota superior; las otras dos herramientas corrieron con su configuración por defecto. El benchmark se ejecuta con un solo comando, `bench/run.sh`; las tablas y su lectura están en [docs/evaluation.md](docs/evaluation.md#comparison-with-psalm-and-semgrep).
 
@@ -205,7 +205,7 @@ sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa qu
 - Los flujos de segundo orden se siguen por `$_SESSION` y por las tablas de la base de datos cuyos `INSERT`, `UPDATE` y `SELECT` están escritos en el código. Las sentencias preparadas se siguen dentro de una función. No se siguen por constructores de consultas, ORM ni archivos.
 - No analiza XSS en el DOM ni JavaScript.
 - No se sigue el contexto HTML. El contexto de comillas en SQL se lee solo donde una cadena se construye con `.`, `.=` o interpolación: `sprintf`, `str_replace` y `strtr` no se leen, así que un valor escapado para una cadena entre comillas y colocado por ellas se trata como seguro. Solo cuentan las comillas simples y dobles, y los comentarios SQL no se interpretan.
-- Entiende la validación hecha con las comprobaciones de PHP o con una función del programa que compruebe el propio parámetro, también si la respuesta se guarda en una variable. No sigue una respuesta guardada en una propiedad o en un array.
+- Entiende la validación hecha con las comprobaciones de PHP o con una función del programa que compruebe un parámetro o un elemento de la petición, también si la respuesta se guarda en una variable. No sigue una respuesta guardada en una propiedad o en un array.
 - Las funciones dinámicas se aproximan: `$$x`, `eval`, reflexión, llamadas dinámicas e includes sin directorio constante.
 - No se siguen referencias ni alias (`&$x`), salvo los parámetros por referencia y el `foreach` por referencia.
 - Laravel es el único framework modelado.
@@ -227,13 +227,13 @@ Hecho:
 - Benchmark contra Psalm y Semgrep CE sobre DVWA y sobre las reproducciones de CVE.
 - Flujos de segundo orden por la sesión y por las tablas de la base de datos, también con sentencias preparadas.
 - Releases con checksums, lista de materiales y atestaciones firmadas.
+- Comandos, formato de reglas y salida SARIF compatibles hasta la 2.0 (v1.0.0).
 
 Siguiente:
 
 - Benchmark contra Psalm y Semgrep CE sobre el código publicado de los proyectos de las CVE.
 - Flujos de segundo orden por constructores de consultas.
 - Precisión en aplicaciones grandes.
-- La 1.0.
 
 ## Documentación
 
@@ -242,6 +242,7 @@ Siguiente:
 - [docs/evaluation.md](docs/evaluation.md): resultados sobre DVWA y la comparación con Psalm y Semgrep.
 - [bench/README.md](bench/README.md): el benchmark de comparación, cómo ejecutarlo y cómo puntúa.
 - [docs/rules.md](docs/rules.md): cómo escribir archivos de reglas.
+- [docs/compatibility.md](docs/compatibility.md): qué se mantiene hasta la versión 2.0 y qué puede cambiar en cualquier versión.
 - [docs/threat-model.md](docs/threat-model.md): en qué confía la herramienta, qué hace con entrada hostil y de qué no protege.
 - [testdata/cves/README.md](testdata/cves/README.md): el corpus de vulnerabilidades publicadas, con resultados y la causa de cada fallo.
 - [docs/adr/](docs/adr/): registros de decisiones de arquitectura.

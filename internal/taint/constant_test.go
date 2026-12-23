@@ -37,6 +37,13 @@ func TestVariablesByName(t *testing.T) {
 		{"written under a list of names", "foreach (['name', 'mail'] as $f) {\n  $$f = $_POST[$f];\n}\necho $other;\necho $name;", []string{at(6, xss)}},
 		{"a name of the list is not known", "foreach (['name', $c] as $f) {\n  $$f = $_POST[$f];\n}\necho $other;", []string{at(5, xss)}},
 		{"written under the start of a name", "${'f_' . $c} = $_POST['v'];\necho $key;\necho $f_key;", []string{at(4, xss)}},
+		{"written under the end of a name", "$n = $c . '_sort';\n$$n = $_POST['v'];\necho $key;\necho $name_sort;", []string{at(5, xss)}},
+		{"a function of PHP in between", "function f() { global $n; }\n$n = $c . '_sort';\n$$n = strtolower($_POST['v']);\necho $key;\necho $name_sort;", []string{at(6, xss)}},
+		{"a function that writes the name in between", "function f() { global $n; $n = 'key'; }\n$n = $c . '_sort';\nf();\n$$n = $_POST['v'];\necho $key;", []string{at(6, xss)}},
+		{"written under a start and an end", "${'f_' . $c . '_sort'} = $_POST['v'];\necho $f_key;\necho $a_sort;\necho $f_a_sort;", []string{at(5, xss)}},
+		{"the end of the name is known", "$user = $_GET['a'];\n$n = $c . '_sort';\necho $$n;\n$name_sort = $_GET['b'];\necho $$n;", []string{at(6, xss)}},
+		{"written and read under other ends", "${$c . '_a'} = $_GET['a'];\necho ${$d . '_b'};\necho ${$d . '_a'};", []string{at(4, xss)}},
+		{"two ends of a name", "$n = $c ? $d . '_sort' : $d . '_port';\n$$n = $_POST['v'];\necho $key;\necho $export;", []string{at(5, xss)}},
 		{"through an included file", "foreach (['name'] as $f) {\n  $$f = $_POST[$f];\n}\necho $name;", []string{at(5, xss)}},
 	})
 }

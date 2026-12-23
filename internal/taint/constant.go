@@ -22,7 +22,7 @@ type detail uint8
 const (
 	exactly  detail = iota // the constant
 	among                  // one of some texts, joined by separator in the constant, in order
-	starting               // text that starts with the constant, which may be empty
+	starting               // text that starts with the constant and finishes with end, which may be empty
 	listed                 // an array whose elements are among some texts, written the same way
 	typed                  // only the type
 )
@@ -39,6 +39,7 @@ type known struct {
 	detail detail
 	c      ir.Const // exactly, among, starting, listed
 	kind   string   // typed: as gettype() names it
+	end    string   // starting: what the text finishes with
 }
 
 // knownConst returns what a literal says.
@@ -106,6 +107,18 @@ func (k known) text() (text string, all bool) {
 	return "", false
 }
 
+// ending returns what the text of a value finishes with, as far as it is known.
+func (k known) ending() string {
+	switch k.detail {
+	case starting:
+		return k.end
+	case among:
+		return commonEnd(k.texts())
+	}
+	text, _ := k.text()
+	return text
+}
+
 // meet returns what two values have in common.
 func meet(a, b known) (known, bool) {
 	if a == b {
@@ -123,7 +136,7 @@ func meet(a, b known) (known, bool) {
 	}
 	x, _ := a.text()
 	y, _ := b.text()
-	return known{detail: starting, c: ir.Str(commonStart([]string{x, y}))}, true
+	return known{detail: starting, c: ir.Str(commonStart([]string{x, y})), end: commonEnd([]string{a.ending(), b.ending()})}, true
 }
 
 // texts returns the texts a string may be; its detail is exactly or among.
@@ -143,7 +156,7 @@ func oneOf(texts []string) known {
 	}
 	joined := strings.Join(texts, separator)
 	if len(texts) > maxAmong || len(joined) > maxKnownText || strings.Count(joined, separator) != len(texts)-1 {
-		return known{detail: starting, c: ir.Str(commonStart(texts))}
+		return known{detail: starting, c: ir.Str(commonStart(texts)), end: commonEnd(texts)}
 	}
 	return known{detail: among, c: ir.Str(joined)}
 }
@@ -159,6 +172,19 @@ func commonStart(texts []string) string {
 		start = start[:n]
 	}
 	return start
+}
+
+// commonEnd returns the longest text that some texts finish with.
+func commonEnd(texts []string) string {
+	end := texts[0]
+	for _, t := range texts[1:] {
+		n := 0
+		for n < len(end) && n < len(t) && end[len(end)-1-n] == t[len(t)-1-n] {
+			n++
+		}
+		end = end[len(end)-n:]
+	}
+	return end
 }
 
 // cellID names a variable, a temporary or a merge local.
@@ -456,7 +482,7 @@ func (f *folding) step(st map[cellID]known, in *ir.Instr) {
 				delete(st, idOf(p))
 			}
 		}
-		if f.fn.Kind == ir.FuncMain {
+		if f.fn.Kind == ir.FuncMain && (!f.prog.builtin(in.Call) || !keepsGlobals[normName(in.Call.Name)]) {
 			// The function may write the global variables.
 			for id := range st {
 				if id.root == ir.RootVar && (f.prog.anyGlobal || f.prog.globals[id.name]) {
@@ -465,15 +491,16 @@ func (f *folding) step(st map[cellID]known, in *ir.Instr) {
 			}
 		}
 	case ir.OpInclude, ir.OpVarWrite:
-		// The variables that may be written: those whose name starts so.
-		prefix := ""
+		// The variables that may be written: those whose name is so.
+		pattern := ""
 		if in.Op == ir.OpVarWrite && in.Name != "extract" {
 			if name, has := value(st, in.Args[0]); has && name.typeName() == "string" {
-				prefix, _ = name.text()
+				start, _ := name.text()
+				pattern = patternFor(start, name.ending())
 			}
 		}
 		for id := range st {
-			if id.root == ir.RootVar && strings.HasPrefix(id.name, prefix) {
+			if id.root == ir.RootVar && matches(pattern, id.name) {
 				delete(st, id)
 			}
 		}
@@ -537,6 +564,16 @@ func (f *folding) result(st map[cellID]known, in *ir.Instr) (known, bool) {
 			out.c.Text += text
 			if !all || len(out.c.Text) > maxKnownText {
 				out.detail = starting
+				break
+			}
+		}
+		for i := len(in.Args) - 1; i >= 0 && out.detail == starting; i-- {
+			k, has := arg(i)
+			_, all := k.text()
+			if end := k.ending(); has && len(end)+len(out.end) <= maxKnownText {
+				out.end = end + out.end
+			}
+			if !has || !all {
 				break
 			}
 		}
@@ -873,8 +910,8 @@ func (f *folding) settype(st map[cellID]known, in *ir.Instr) (ir.Instr, bool) {
 }
 
 // named returns a read or a write of a variable by name as one of the
-// variable, when the name is known. When only its start is, the instruction
-// keeps it in Keys.
+// variable, when the name is known. When only its start or its end is, the
+// instruction keeps both in Keys.
 func (f *folding) named(st map[cellID]known, in *ir.Instr) (ir.Instr, bool) {
 	if len(in.Args) == 0 || len(in.Keys) > 0 || in.Name == "extract" || in.Op == ir.OpVarRead && len(in.Args) > 1 {
 		return *in, false
@@ -894,8 +931,8 @@ func (f *folding) named(st map[cellID]known, in *ir.Instr) (ir.Instr, bool) {
 		return out, true
 	case k.typeName() != "string":
 		return *in, false
-	case !all && name != "":
-		out.Keys = []ir.Value{ir.Str(name)}
+	case !all && (name != "" || k.ending() != ""):
+		out.Keys = []ir.Value{ir.Str(name), ir.Str(k.ending())}
 		return out, true
 	case !all || name == "" || name == "this":
 		return *in, false
@@ -922,14 +959,43 @@ func namesOf(in *ir.Instr) []ir.Place {
 	return out
 }
 
-// prefixOf returns the start of the names an instruction may read or write.
-func prefixOf(in *ir.Instr) string {
-	if len(in.Keys) == 1 && in.Name != byNames {
-		if c, ok := in.Keys[0].(ir.Const); ok {
-			return c.Text
+// patternOf returns the pattern of the names an instruction may read or
+// write.
+func patternOf(in *ir.Instr) string {
+	if len(in.Keys) == 2 && in.Name != byNames {
+		start, okStart := in.Keys[0].(ir.Const)
+		end, okEnd := in.Keys[1].(ir.Const)
+		if okStart && okEnd {
+			return patternFor(start.Text, end.Text)
 		}
 	}
 	return ""
+}
+
+// patternFor returns the pattern of the names with a start and an end: the
+// start, and "*" and the end when it is known. The empty one is for any name.
+func patternFor(start, end string) string {
+	switch {
+	case strings.Contains(start+end, "*"):
+		return ""
+	case end == "":
+		return start
+	}
+	return start + "*" + end
+}
+
+// matches reports whether a name may be one of a pattern.
+func matches(pattern, name string) bool {
+	start, end, _ := strings.Cut(pattern, "*")
+	return strings.HasPrefix(name, start) && strings.HasSuffix(name, end)
+}
+
+// related reports whether two patterns may be of the same name.
+func related(a, b string) bool {
+	startA, endA, _ := strings.Cut(a, "*")
+	startB, endB, _ := strings.Cut(b, "*")
+	return (strings.HasPrefix(startA, startB) || strings.HasPrefix(startB, startA)) &&
+		(strings.HasSuffix(endA, endB) || strings.HasSuffix(endB, endA))
 }
 
 // references tells which arguments of a call the callee may change, by the
@@ -1023,6 +1089,23 @@ func (r *references) takes(in *ir.Instr, j int) bool {
 	return mask>>min(j, lastReference)&1 != 0
 }
 
+// keepsGlobals are functions of PHP that run no code of the program, as one that
+// is given a callback does. That the __toString() of an object writes a global
+// variable is not considered.
+var keepsGlobals = map[string]bool{
+	"strtolower": true, "strtoupper": true, "ucfirst": true, "lcfirst": true, "ucwords": true, "trim": true, "ltrim": true,
+	"rtrim": true, "chop": true, "nl2br": true, "strlen": true, "strpos": true, "stripos": true, "strrpos": true, "substr": true,
+	"str_repeat": true, "str_replace": true, "htmlspecialchars": true, "htmlentities": true, "strip_tags": true,
+	"addslashes": true, "stripslashes": true, "urlencode": true, "urldecode": true, "rawurlencode": true, "md5": true,
+	"sprintf": true, "number_format": true, "date": true, "time": true, "mktime": true, "strtotime": true, "intval": true,
+	"count": true, "sizeof": true, "in_array": true, "array_key_exists": true, "array_keys": true, "array_values": true,
+	"array_merge": true, "implode": true, "explode": true, "is_array": true, "is_numeric": true, "is_string": true,
+	"is_int": true, "is_null": true, "is_object": true, "defined": true, "define": true, "function_exists": true,
+	"preg_match": true, "preg_replace": true, "preg_quote": true, "preg_split": true, "ctype_digit": true,
+	"ctype_alnum": true, "ctype_alpha": true, "min": true, "max": true, "round": true, "floor": true, "ceil": true,
+	"file_exists": true, "is_file": true, "is_dir": true, "dirname": true, "basename": true, "header": true,
+}
+
 // builtin reports whether a call runs a function of PHP that the program
 // does not declare again.
 func (p *program) builtin(c *ir.Call) bool {
@@ -1052,7 +1135,7 @@ func (p *program) prepare(workers int) {
 		u.source = withEvents(p.withSuperglobals(p.fold(p.withLabels(p.withNumbers(p.withPatterns(u.source))), nil)))
 		u.fn = p.shaped(u.file, u.source)
 	})
-	p.findPrefixes(p.units)
+	p.findNamePatterns(p.units)
 }
 
 // shaped returns the function that the analysis runs on, with what PHP does
@@ -1090,16 +1173,16 @@ func (p *program) noteGlobals(fn *ir.Function) {
 	}
 }
 
-// findPrefixes collects the starts of the names that some units write
+// findNamePatterns collects the patterns of the names that some units write
 // variables by.
-func (p *program) findPrefixes(units []*unit) {
+func (p *program) findNamePatterns(units []*unit) {
 	for _, u := range units {
 		for _, blk := range u.fn.Blocks {
 			for i := range blk.Instrs {
 				if in := &blk.Instrs[i]; in.Op == ir.OpVarWrite {
-					if prefix := prefixOf(in); prefix != "" && !slices.Contains(p.prefixes, prefix) {
-						p.prefixes = append(p.prefixes, prefix)
-						slices.Sort(p.prefixes)
+					if pattern := patternOf(in); pattern != "" && !slices.Contains(p.namePatterns, pattern) {
+						p.namePatterns = append(p.namePatterns, pattern)
+						slices.Sort(p.namePatterns)
 					}
 				}
 			}

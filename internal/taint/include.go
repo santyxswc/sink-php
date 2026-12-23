@@ -272,8 +272,8 @@ func (p *program) assigns(u *unit, key string) bool {
 		if u.assignees[name[1:]] {
 			return true
 		}
-		for _, prefix := range p.prefixes {
-			if u.assignees[prefix+anyVariable] && strings.HasPrefix(name[1:], prefix) {
+		for _, pattern := range p.namePatterns {
+			if u.assignees[anyVariable+pattern] && matches(pattern, name[1:]) {
 				return true
 			}
 		}
@@ -300,8 +300,8 @@ func withIncludes(u *unit) map[*unit]struct{} {
 	return seen
 }
 
-// anyVariable stands for a write to a variable whose name is not known, after
-// what it is known to start with.
+// anyVariable stands for a write to a variable whose name is not known, before
+// the pattern of the name.
 const anyVariable = "*"
 
 // noteAssigned adds the names of the variables that a function writes to, or to
@@ -324,7 +324,7 @@ func (p *program) noteAssigned(fn *ir.Function, names map[string]bool) {
 					note(place)
 				}
 			case in.Op == ir.OpVarWrite:
-				names[prefixOf(in)+anyVariable] = true
+				names[anyVariable+patternOf(in)] = true
 			case in.Op == ir.OpConstruct && in.Name == "eval":
 				names[anyVariable] = true
 			case in.Op == ir.OpAssignRef, in.Op == ir.OpClosure, in.Op == ir.OpOpaque, in.Op == ir.OpConstruct && in.Name == "unset":
@@ -428,7 +428,7 @@ func (a *analysis) findWrites() {
 					a.written[a.key(p)] = true
 				}
 			case in.Op == ir.OpVarWrite:
-				a.written[wildKey+prefixOf(in)] = true
+				a.written[wildKey+patternOf(in)] = true
 			case in.Dst != nil && named(*in.Dst):
 				a.written[a.key(*in.Dst)] = true
 			}

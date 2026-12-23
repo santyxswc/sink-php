@@ -11,13 +11,6 @@ import (
 	"github.com/santyxswc/sink-php/internal/ir"
 )
 
-// libraryResults are functions of PHP and of libraries that return an object,
-// with its class. The program does not declare them.
-var libraryResults = map[string]string{
-	"adonewconnection": "adoconnection", "newadoconnection": "adoconnection",
-	"mysqli_connect": "mysqli", "mysqli_init": "mysqli",
-}
-
 // findSharedClasses finds the global variables that every assignment of the
 // program sets to an object of the same class. null and false do not count: a
 // variable holds them before the object is made, and they have no methods.
@@ -138,7 +131,7 @@ func (a *analysis) classGiven(in *ir.Instr) string {
 	case in.Op == ir.OpCall && in.Call.Kind == ir.CallNew:
 		return normName(in.Call.Class)
 	case in.Op == ir.OpCall:
-		return a.resultClass(in.Call)
+		return a.resultClass(in)
 	case in.Op == ir.OpAssign:
 		return a.declaredType(in.Args[0])
 	}

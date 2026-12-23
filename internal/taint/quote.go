@@ -344,6 +344,9 @@ func (a *analysis) concat(e *env, in *ir.Instr) fact {
 			continue
 		}
 		f := a.readText(e, v, in.Span)
+		if a.eng.queries != 0 && a.quotedName(in, i) {
+			f = f.without(a.eng.queries)
+		}
 		switch {
 		case i == 0:
 			// Nothing stands before the first piece: it is the text
@@ -370,4 +373,64 @@ func (a *analysis) concat(e *env, in *ir.Instr) fact {
 		s = after(s, end)
 	}
 	return out.loosen() // a text has no columns
+}
+
+// quotedName reports whether a piece of a text is put between backticks after
+// the ones it has were doubled or taken out, as the name of a table is. There a
+// backslash means nothing, so the name cannot end before its last backtick.
+func (a *analysis) quotedName(in *ir.Instr, i int) bool {
+	if i == 0 || i+1 >= len(in.Args) {
+		return false
+	}
+	before, okBefore := constString(in.Args, i-1)
+	next, okNext := constString(in.Args, i+1)
+	p, ok := in.Args[i].(ir.Place)
+	if !okBefore || !okNext || !ok || len(p.Path) > 0 || !strings.HasSuffix(before, "`") || !strings.HasPrefix(next, "`") {
+		return false
+	}
+	made := a.lastValue(in, p)
+	if made == nil || calledFunction(made) != "str_replace" || len(made.Args) != 3 || !a.eng.prog.builtin(made.Call) {
+		return false
+	}
+	from, okFrom := constString(made.Args, 0)
+	to, okTo := constString(made.Args, 1)
+	return okFrom && okTo && from == "`" && (to == "" || to == "``")
+}
+
+// lastValue returns the instruction that computed a value, when it is in the
+// same block as the one that uses it, or the value is a temporary.
+func (a *analysis) lastValue(use *ir.Instr, p ir.Place) *ir.Instr {
+	for _, blk := range a.fn.Blocks {
+		end := len(blk.Instrs)
+		if !p.IsTemp() {
+			for end = 0; end < len(blk.Instrs) && &blk.Instrs[end] != use; end++ {
+			}
+			if end == len(blk.Instrs) {
+				continue
+			}
+		}
+		for i := end - 1; i >= 0; i-- {
+			in := &blk.Instrs[i]
+			if in.Dst == nil || idOf(*in.Dst) != idOf(p) {
+				continue
+			}
+			if from, ok := onlyArg(in); ok && len(in.Dst.Path) == 0 && from.IsTemp() {
+				return a.lastValue(use, from) // $name = str_replace(...)
+			}
+			if len(in.Dst.Path) > 0 {
+				return nil
+			}
+			return in
+		}
+	}
+	return nil
+}
+
+// onlyArg returns the place that an assignment copies.
+func onlyArg(in *ir.Instr) (ir.Place, bool) {
+	if in.Op != ir.OpAssign || len(in.Args) != 1 {
+		return ir.Place{}, false
+	}
+	p, ok := in.Args[0].(ir.Place)
+	return p, ok
 }

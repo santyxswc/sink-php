@@ -645,6 +645,7 @@ Constructs are sinks the same way. For `include` the path is the checked argumen
 * A variable, or a temporary, that every assignment in the function sets to `new C` for one class `C`. `null` and `false` do not count.
 * The result of a function that declares the class it returns, and of the ones of PHP and ADOdb that open a connection: `mysqli_connect()`, `ADONewConnection()`.
 * A global variable that every assignment of the program sets to an object of one class, as `$db` often is (`internal/taint/shared.go`). It counts in the functions with `global $db` and in the files that use it without assigning it.
+* The class that a container is asked for: `app(Mailer::class)`, `$container->get(Mailer::class)` (`internal/taint/library.go`). In the same file: `Status::from($x)` and `Status::tryFrom($x)` of an enum of the program give one of its cases, which is not text of the request.
 * A static call `C::m()` or `new C`, where `C` is named.
 
 `inferTypes` makes the decisions about variables without following the flow, so a variable assigned `new A` in one branch and anything else in another has no known class. A class is accepted only if the program declares it or the model names it.
@@ -1025,8 +1026,18 @@ The trace of a finding that crosses a call has no step for the placement.
 * Quotes opened and closed in separate statements are followed for whole variables only. A query kept in a property or an array element, as in `$o->q = "... n = '"; $o->q .= $id;`, is of unknown state: what is appended to it is left as it is, so an escaped value appended outside quotes is not reported.
 * SQL comments are not parsed. A quote inside `-- ...` counts as a quote.
 * `LIKE` wildcards (`%`, `_`) are not escaped by `mysqli_real_escape_string`. A value between quotes in a `LIKE` pattern is safe here.
-* Only single and double quotes count. A backtick-quoted name that holds an escaped value is reported.
+* Only single and double quotes count for a value escaped as a literal. A backtick-quoted name that holds one is reported.
 * Across calls and containers the state is followed. An outside-quotes use is reported, and the same use between quotes is not, in each of these: a value escaped in the caller and placed in the callee, a value escaped in the callee and placed in the caller (`$e = esc($c, $x); "... id = $e"`), an array element (`$a = ['k' => $id]; "... id = " . $a['k']`), an object property (`$o->p = $id; "... id = " . $o->p`), a property set by a constructor and read by a method, `implode(',', $ids)` with an escaped element, and a heredoc.
+
+**Names between backticks.** `` "SELECT * FROM `" . str_replace('`', '``', $table) . "`" `` is how MySQL quotes the name of a table. A backslash means nothing there, so a name whose backticks were doubled, or taken out, cannot end before the last one. It is clean for SQL when both backticks are written next to it in the same text, and nowhere else (`quotedName` in `internal/taint/quote.go`). The quotes may be in variables, as long as their value is known.
+
+**Escaping without a connection.** `if (!$this->db) { return $text; } return $this->db->real_escape_string($text);` returns the text as it is when there is no connection. No query runs then, so that branch is left out before the analysis (`internal/taint/connection.go`). All of this must hold:
+
+* The branch only returns a parameter that the function does not change, and is taken when a place is missing: `!$x`, `$x === null`, `!isset($x)`, `is_null($x)`, `empty($x)`.
+* Another `return` of the function escapes the same parameter, and that place is the object or an argument of the call.
+* The call needs a connection: it is a method of a class of the model that also runs queries, a function that takes the connection first, or a method of the program that does nothing but call one of them.
+
+A filter that is optional, as in `if (!$this->filter) { return $text; } return htmlspecialchars($text);`, is not one of these: the text is printed either way.
 
 **Functions that never return.** `if (!ctype_digit($id)) { fail('bad id'); }` protects what follows only if `fail()` ends the request. Before the analysis, `findDeadEnds` (`internal/taint/schedule.go`) works out which functions throw, exit or call another one that does on every path; control does not go past a call to one of them, except to the `catch` blocks around it. Functions that the program does not declare are taken to return, unless the model names them, like `abort()`. A method guessed from its name is taken to return as well. `trigger_error($text, E_USER_ERROR)` ends the script, as it does in PHP unless the program sets a handler that goes on.
 
@@ -1465,7 +1476,7 @@ callee.php:4:3: Untrusted data from `$_POST["m"]` reaches `echo` [php/reflected-
 * **What an object is given outside its constructor, when nothing shows it being made.** Of an object from a container of services, only what its constructor takes from the request is known ([Calls and summaries](#calls-and-summaries)). What another method puts in it (`$request->setParams($_GET)`) is known only where the object is followed.
 * **Three levels of fields.** `$a['w']['x']['y']['z']` and `$a['w']['x']['y']['t']` are one field ([Abstract values](#abstract-values)).
 * **Callbacks that are not named in the code.** A closure kept in an array or a property, or received as a parameter, is not followed ([Callbacks](#calls-and-summaries)), and neither is one given to a method of a library, such as `$collection->map()`. Data a closure captures that depends on the parameters of the creating function is dropped.
-**The session.** `$_SESSION` outlives the request: one script keeps a value in it and another script, run by a later request, reads it. The analysis has a store for it, with one entry for each element and one for the variable as a whole. Request data written to `$_SESSION['k']`, in any function of any file, goes to the entry `k`. A read of `$_SESSION['k']` sees what the code before it wrote in the same function, joined with the entry `k` of the store; a read with a key that is not written in the code sees every entry. The trace goes from the source in the script that kept the value to the sink in the script that read it.
+**The session.** `$_SESSION` outlives the request: one script keeps a value in it and another script, run by a later request, reads it. The analysis has a store for it, with one entry for each element and one for the variable as a whole. Request data written to `$_SESSION['k']`, in any function of any file, goes to the entry `k`. A read of `$_SESSION['k']` sees what the code before it wrote in the same function, joined with the entry `k` of the store; a read with a key that is not written in the code sees every entry. The trace goes from the source in the script that kept the value to the sink in the script that read it. An element that is read, looked at and written back in the same function under the same key, as in `$s = $_SESSION[$k]; ...; $_SESSION[$k] = $s;`, moves nothing to another one, whatever the key is (`fromElsewhere`). The key must be a variable that the function does not change.
 
 ```php
 <?php
@@ -1754,6 +1765,7 @@ A file whose name ends in `.blade.php` is translated to the PHP it stands for be
 | `@php(code)` and `@php ... @endphp` | `<?php code; ?>`. |
 | `@json(x)`, `@js(x)` | `echo json_encode(x)`. It is safe in a script of the page and nowhere else. |
 | `@lang`, `@choice`, `@section('k', v)`, `@yield('k', v)` | `echo e(...)`. |
+| `@inject('name', 'Class')` | `<?php $name = app('Class'); ?>`. |
 | `@unset(x)`, `@dd(x)`, `@dump(x)` | `unset(x)` and `dump(x)`. |
 | `@section`, `@yield('k')`, `@push`, `@slot`, `@class`, `@checked`, `@csrf`, `@props` and the other directives that print static text or mark a block | Nothing. Their arguments are dropped, and the content between a pair of them is translated where it stands. |
 | `<?php ... ?>` and `<?= ... ?>` in the template | Kept as they are. |

@@ -38,6 +38,9 @@ var bladeCases = []struct {
 	// PHP.
 	{"php block", "@php\n$a = 1;\n@endphp", "<?php \n$a = 1;\n ?>"},
 	{"php inline", `@php($a = f(1))`, `<?php $a = f(1); ?>`},
+	{"inject", `@inject('menu', 'App\Menu')`, `<?php $menu = app( 'App\Menu'); ?>`},
+	{"inject by class", `@inject("menu", \App\Menu::class)x`, `<?php $menu = app( \App\Menu::class); ?>x`},
+	{"inject without a name", `@inject($a, $b)x`, `x`},
 	{"unterminated php block", `@php $a`, `@php $a`},
 	{"raw php untouched", `<?php echo "{{ $x }} @if(1)"; ?>{{ $y }}`, `<?php echo "{{ $x }} @if(1)"; ?><?php echo e( $y ); ?>`},
 	{"short echo untouched", `<?= $a ?>{{ $b }}`, `<?= $a ?><?php echo e( $b ); ?>`},

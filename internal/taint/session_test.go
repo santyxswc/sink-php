@@ -33,6 +33,21 @@ func TestSessionKeys(t *testing.T) {
 	})
 }
 
+// TestCopiedToItself covers an element that is taken out of the session, looked
+// at, and put back.
+func TestCopiedToItself(t *testing.T) {
+	const keep = "$_SESSION['name'] = $_GET['a'];\n"
+	yes := []string{at(4, xss)}
+	run(t, []testCase{
+		{"put back", keep + "function f($k) { $s = $_SESSION[$k]; $s['n'] = 1; $_SESSION[$k] = $s; }\necho $_SESSION['other'];", nil},
+		{"one level below", keep + "function f($i) { global $k; $s = $_SESSION[$k][$i]; $_SESSION[$k][$i] = $s; }\necho $_SESSION['other'];", nil},
+		{"under another key", keep + "function f($k, $j) { $s = $_SESSION[$k]; $_SESSION[$j] = $s; }\necho $_SESSION['other'];", yes},
+		{"the key changes", keep + "function f($k) { $s = $_SESSION[$k]; $k = $_GET['k']; $_SESSION[$k] = $s; }\necho $_SESSION['other'];", yes},
+		{"with something of the request", keep + "function f($k) { $s = $_SESSION[$k]; $s['n'] = $_GET['b']; $_SESSION[$k] = $s; }\necho $_SESSION['other']['n'];", yes},
+		{"read from it", keep + "function f($k) { $s = $_SESSION[$k]; $_SESSION[$k] = $s; }\necho $_SESSION['name'];", yes},
+	})
+}
+
 // TestOnlyWhatIsCalled covers functions that every call gives a constant to.
 func TestOnlyWhatIsCalled(t *testing.T) {
 	const save = "function save($key = 'last') { $_SESSION[$key] = $_GET['a']; }\n"

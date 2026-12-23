@@ -351,7 +351,7 @@ func (a *analysis) inferTypesOnce() {
 			case in.Op == ir.OpCall && in.Call.Kind == ir.CallNew:
 				class = normName(in.Call.Class)
 			case in.Op == ir.OpCall:
-				class = a.resultClass(in.Call)
+				class = a.resultClass(in)
 			case in.Op == ir.OpClosure:
 				closure = in.Func
 			case in.Op == ir.OpAssign:
@@ -407,15 +407,22 @@ const maxTypePasses = 4
 
 // resultClass returns the class of what a call returns when the functions it
 // runs are certain and declare it, or "".
-func (a *analysis) resultClass(c *ir.Call) string {
+func (a *analysis) resultClass(in *ir.Instr) string {
+	c := in.Call
 	if c.Partial {
 		return ""
+	}
+	if class := a.eng.prog.caseOf(c); class != "" {
+		return class
 	}
 	var targets []*unit
 	switch c.Kind {
 	case ir.CallFunction:
 		if targets = a.targets(c); len(targets) == 0 {
-			return libraryResults[normName(c.Name)]
+			if class := libraryResults[normName(c.Name)]; class != "" {
+				return class
+			}
+			return a.eng.prog.servedClass(in)
 		}
 	case ir.CallMethod, ir.CallStatic:
 		class := normName(c.Class)
@@ -432,6 +439,9 @@ func (a *analysis) resultClass(c *ir.Call) string {
 		if len(targets) == 0 && c.Kind == ir.CallMethod && strings.EqualFold(c.Name, "prepare") &&
 			(class != "" && !a.eng.prog.hasClass(class) || class == "" && len(a.eng.prog.methods["prepare"]) == 0) {
 			return "pdostatement"
+		}
+		if len(targets) == 0 {
+			return a.eng.prog.servedClass(in)
 		}
 	}
 	class := ""
@@ -717,7 +727,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 				before = join(before, a.eng.stored[p.Name].inside(a.eng.prog.magic(name)))
 			}
 		}
-		back = before.step(a.path, span, "read back from "+what+", where an earlier request kept it")
+		back = before.step(a.path, span, readBack+what+", where an earlier request kept it")
 	}
 	if kinds := a.objectSource(p); kinds != 0 {
 		what := "`" + shown(p) + "`"
@@ -937,6 +947,9 @@ func (a *analysis) keep(dst ir.Place, f fact) {
 	if !a.report || len(f) == 0 || dst.Root != ir.RootVar || !a.eng.stores[dst.Name] {
 		return
 	}
+	if f = a.fromElsewhere(dst, f); len(f) == 0 {
+		return
+	}
 	label := "`" + shown(dst) + "`"
 	for _, name := range a.storedNames(dst.Path) {
 		f := f
@@ -949,6 +962,58 @@ func (a *analysis) keep(dst ir.Place, f fact) {
 			a.deposits(to, f, label)
 		}
 	}
+}
+
+// readBack starts the step of a value that a variable kept between requests.
+const readBack = "read back from "
+
+// fromElsewhere returns the taint of what is written to an element of a
+// variable that outlives the request, less what was read from that element in
+// this function: $s = $_SESSION[$k]; $s['n']++; $_SESSION[$k] = $s; moves
+// nothing to another element, whatever $k is.
+func (a *analysis) fromElsewhere(dst ir.Place, f fact) fact {
+	computed := false
+	for _, acc := range dst.Path {
+		key, ok := acc.Key.(ir.Place)
+		if !ok {
+			continue
+		}
+		if key.Root != ir.RootVar || len(key.Path) > 0 || a.changes(key.Name) {
+			return f
+		}
+		computed = true
+	}
+	if !computed {
+		return f
+	}
+	own := readBack + "`" + shown(dst)
+	return slices.DeleteFunc(slices.Clone(f), func(it item) bool {
+		for s := it.why; s != nil; s = s.Prev {
+			if rest, found := strings.CutPrefix(s.Text, own); found && s.Path == a.path && inside(s.Span, a.fn.Span) && (rest[0] == '`' || rest[0] == '[') {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// inside reports whether a piece of a file is in another one.
+func inside(s, in ir.Span) bool {
+	return s.Start.Line >= in.Start.Line && s.End.Line <= in.End.Line
+}
+
+// changes reports whether the function gives a variable a value. Taking it
+// from the global scope does not count.
+func (a *analysis) changes(name string) bool {
+	for _, blk := range a.fn.Blocks {
+		for i := range blk.Instrs {
+			in := &blk.Instrs[i]
+			if in.Op != ir.OpGlobal && in.Dst != nil && isVar(*in.Dst, name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // weakWrite adds taint to a place without removing any: used for the
@@ -1687,6 +1752,10 @@ func (a *analysis) invoke(e *env, in *ir.Instr) {
 		args = a.asText(e, in)
 	}
 
+	if len(targets) == 0 && a.eng.prog.caseOf(c) != "" {
+		a.setDst(e, in, nil)
+		return
+	}
 	if a.render(e, in, k, class, args) {
 		return
 	}

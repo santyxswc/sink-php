@@ -2,7 +2,7 @@
 
 [English](writeup.md) | **Español**
 
-Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 0.7.0; la tabla comparativa se midió con la 0.5.0 y es la misma con la 0.6.0.
+Por Santiago Caicedo, diciembre de 2026. Escrito para sink-php 1.0.0.
 
 Este es un formulario de registro y una lista de miembros:
 
@@ -56,13 +56,13 @@ No hay comillas alrededor de `$id`, así que `1 OR 1=1` atraviesa el escape inta
 
 Una aplicación web son muchos programas cortos que comparten una sesión y una base de datos. Seguir llamadas e includes se detiene al final de cada uno.
 
-Para la sesión, una escritura en `$_SESSION['id']` en cualquier archivo se guarda bajo esa clave, y una lectura de la clave en cualquier otro archivo la recupera.
+Para la sesión, una escritura en `$_SESSION['id']` en cualquier archivo se guarda bajo esa clave, y una lectura de la clave en cualquier otro archivo la recupera. Las aplicaciones reales rara vez lo escriben tan claro. La clave suele armarse por partes, como `'page_' . $id`, así que también se guarda el texto con el que empieza. Y la escritura suele estar dentro de una función auxiliar como `recordar($valor)`, así que el resumen de cada función dice qué guarda para quien la llama.
 
 Para la base de datos, el análisis lee el texto de las consultas. Un `INSERT` o un `UPDATE` guarda los hechos que escribe por tabla y columna; un `SELECT` devuelve lo que contienen sus columnas. El escape de SQL se deshace al guardar, porque la base de datos almacena el texto original.
 
 Es una aproximación. No sabe qué petición llegó primero ni si la fila se borró. Supone que lo que se puede guardar se puede leer, que es la suposición útil cuando se buscan fallas. No lee constructores de consultas ni ORM, y sigue una sentencia preparada solo dentro de una función.
 
-## Tres errores
+## Cuatro errores
 
 **Un hallazgo correcto con la traza equivocada.** Un hallazgo de DVWA se marcó primero como falso positivo porque su traza pasaba por `htmlspecialchars`. La falla era real. Dos caminos llegaban a la misma línea, uno escapado y otro no, y al unirse el análisis conservaba la explicación del que no era. Una traza que no se sostiene hace que se descarte una falla real, así que era tan grave como no encontrarla.
 
@@ -70,15 +70,17 @@ Es una aproximación. No sabe qué petición llegó primero ni si la fila se bor
 
 **Un límite que servía hasta que dejó de servir.** Los arreglos se siguen clave por clave hasta un número fijo de claves, y después se tratan como un solo valor. En un arreglo local casi nunca importa. En la sesión de una aplicación grande significaba que una clave contaminada las contaminaba todas. La sesión necesitó su propio almacén sin ese límite.
 
-Los dos últimos nunca aparecieron en pruebas pequeñas. Aparecieron al escanear proyectos reales antes y después de cada cambio y leer las diferencias.
+**Medir donde ya había mirado.** Después de varias rondas de correcciones sobre dos proyectos reales, una muestra al azar de sus hallazgos tuvo 11 fallas reales en 60. Era tentador llamar a eso la precisión de la herramienta. Luego tomé una muestra en dos proyectos que nunca había visto, y ninguno de 60 era real. Corregí lo que encontré, probé con otros dos, y otra vez ninguno. La primera cifra era cierta y decía poco: medía qué tan bien había arreglado esos dos proyectos.
+
+El segundo y el tercero nunca aparecieron en pruebas pequeñas. Aparecieron al escanear proyectos reales antes y después de cada cambio y leer las diferencias.
 
 ## Lo que dicen las cifras y lo que no
 
-Cada hallazgo en DVWA se leyó a mano, y Psalm y Semgrep CE se calificaron contra la misma lista de 65 ubicaciones vulnerables:
+Cada hallazgo en DVWA se leyó a mano, y Psalm y Semgrep CE se calificaron contra la misma lista de 65 ubicaciones vulnerables. La primera fila se midió de nuevo con la versión 1.0.0 y no ha cambiado desde la 0.5.0:
 
 | Herramienta | Encontradas | Falsos positivos | Precisión | Recall |
 |---|---|---|---|---|
-| sink-php 0.5.0 | 62 | 11 | 84,9 % | 95,4 % |
+| sink-php 1.0.0 | 62 | 11 | 84,9 % | 95,4 % |
 | Psalm 7.44.0 | 25 | 22 | 53,2 % | 38,5 % |
 | Semgrep CE 1.190.0 | 20 | 8 | 71,4 % | 30,8 % |
 
@@ -87,25 +89,43 @@ Hay que leerlas con cuidado:
 - DVWA es la aplicación contra la que `sink-php` se fue mejorando, versión tras versión. La primera ejecución encontró 16 de las 25 debilidades intencionales; esta encuentra 22. Las otras dos herramientas corrieron con su configuración por defecto y no tuvieron esa oportunidad.
 - Tres de las ubicaciones las encontró Psalm primero. El modelo que las cubre se escribió después de verlo.
 - DVWA es PHP de estilo antiguo, sin framework ni autoloader, y eso perjudica a Psalm más que un proyecto moderno.
-- En proyectos reales grandes el resultado es mucho peor. En una muestra al azar de 60 hallazgos de la versión 0.5.0 en TorrentPier y Admidio, leída a mano, ninguno era real. La mayoría venía de una sola simplificación: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. Corregir eso y otras tres causas menores llevó a TorrentPier de 1459 hallazgos a 135 y a Admidio de 721 a 234 en la versión 0.6.0. Una segunda muestra, tomada a mitad de camino, tuvo 3 fallas reales en 60. Después, seguir cada campo a través de las llamadas y usar los tipos declarados dejó los proyectos en 76 y 113 hallazgos; una tercera muestra, tomada en el camino, tuvo 11 reales en 60. Es un avance y sigue siendo sobre todo ruido; [las causas abiertas](evaluation.md#large-real-projects) están listadas.
 
-El framework Laravel es la comprobación en sentido contrario: 3217 archivos de código sin fallas intencionales, y 0 hallazgos.
+Otras dos comprobaciones. La herramienta reporta el flujo del aviso en 8 de 8 vulnerabilidades publicadas, sobre las versiones reales de siete proyectos PHP, y deja de reportarlo en 5 de las 8 versiones corregidas. En el framework Laravel, 3222 archivos sin fallas intencionales, no reporta nada.
+
+### En aplicaciones grandes es sobre todo ruido
+
+DVWA es pequeña. Para ver qué obtiene alguien con una aplicación grande, tomé muestras al azar de 60 hallazgos y leí cada uno en el código:
+
+| Muestra | Proyectos | Versión | Fallas reales |
+|---|---|---|---|
+| 1 | TorrentPier, Admidio | 0.5.0 | 0 de 60 |
+| 2 | los mismos | camino a la 0.6.0 | 3 de 60 |
+| 3 | los mismos | camino a la 0.7.0 | 11 de 60 |
+| 4 | FreshRSS, Piwigo, nunca vistos antes | camino a la 0.8.0 | 0 de 60 |
+| 5 | Cacti, osTicket, nunca vistos antes | camino a la 0.8.0 | 0 de 60 |
+
+La mayoría de los falsos positivos viene de unas pocas simplificaciones, y cada una explica muchos hallazgos. En la primera muestra fue una sola: un método veía el objeto sobre el que corre como un único valor, así que lo que guardaba una propiedad salía por otra. En Cacti fue la sesión: una clave que la herramienta no lograba averiguar se tomaba por cualquier clave, así que lo que guardaba una página salía por el nombre de usuario.
+
+Corregir causas como estas llevó a TorrentPier de 1459 hallazgos a 36 y a Admidio de 721 a 56 entre la 0.5.0 y la 1.0.0. Pero cada proyecto nuevo trae causas propias. La versión 1.0.0 no se ha muestreado, así que no doy una precisión para ella. En una aplicación grande hay que esperar que la mayoría de sus hallazgos sean falsos, y usarla para revisar lo que añade un cambio más que para auditarlo todo de una vez. [Las causas, corregidas y abiertas](evaluation.md#large-real-projects), están listadas (en inglés).
 
 [evaluation.md](evaluation.md) (en inglés) tiene cada veredicto, y `bench/run.sh` reproduce la comparación.
 
 ## Lo que todavía no ve
 
 - **XSS de DOM**, las tres debilidades que le faltan en DVWA. Están en JavaScript.
+- **Constructores de consultas y ORM.** Solo se leen las consultas cuyo texto está en el código.
 - **Alias.** Las referencias (`&$x`) no se siguen.
 - **Código dinámico.** `eval`, `$$name` y las llamadas a través de una variable se aproximan.
 - **Fallas que no son de flujo de datos**: falta de autorización, criptografía débil, condiciones de carrera.
+
+La versión 1.0 es una promesa sobre la interfaz y no sobre nada de esto: los comandos, los archivos de reglas y el reporte SARIF [se mantienen compatibles hasta la 2.0](compatibility.md) (en inglés). Lo que encuentra va a seguir cambiando.
 
 Un escaneo limpio significa que no se encontró ningún flujo de los siete tipos que conoce. No significa que la aplicación sea segura.
 
 ## Pruébalo
 
 ```console
-$ go install github.com/santyxswc/sink-php/cmd/sink-php@v0.7.0
+$ go install github.com/santyxswc/sink-php/cmd/sink-php@v1.0.0
 $ sink-php scan ruta/al/proyecto
 ```
 

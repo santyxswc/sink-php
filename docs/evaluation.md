@@ -619,7 +619,7 @@ times, and prints the tables below.
 
 | Tool | Version | Configuration |
 |------|---------|---------------|
-| `sink-php` | v0.6.0 | Built-in rules |
+| `sink-php` | v0.6.0; v1.0.0 was scored again on the same list, with the same result | Built-in rules |
 | Psalm | 7.44.0, PHP 8.5.14 in the `composer:2.11.4` image | `--taint-analysis`; default configuration plus `allFunctionsGlobal` and `allConstantsGlobal`, which Psalm's own messages suggest for code without an autoloader; no plugin |
 | Semgrep CE | 1.190.0 | Registry packs `p/php` and `p/phpcs-security-audit`, no login, metrics off. Taint analysis inside one function only |
 

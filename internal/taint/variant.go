@@ -30,6 +30,7 @@ type choice struct {
 	param    int
 	typeOnly bool
 	keyOnly  bool // it only picks an element of an array
+	hollow   bool // whether it is null or an array without elements is all that is worth knowing
 	handed   bool // it matters only in a function that gets it from this one
 }
 
@@ -39,16 +40,22 @@ type choice struct {
 // literal default that the function passes on counts too, as it may decide a
 // branch of the callee (see findSwitches for the others). Of a parameter that is only tested for its type, only
 // the type is worth knowing: the many texts a function is called with are one
-// case.
+// case. And of one whose elements decide a branch, as those of $options = [] do,
+// whether it has any.
 func switchesOf(fn *ir.Function) (switches []choice) {
 	if len(fn.Params) == 0 || fn.Kind == ir.FuncMain {
 		return nil
 	}
-	const passedOn, byType, byKey, byValue = 1, 2, 3, 4
+	const passedOn, byElement, byType, byKey, byValue = 1, 2, 3, 4, 5
 	matters := map[cellID]int{}
 	need := func(v ir.Value, level int) bool {
 		p, ok := v.(ir.Place)
-		if !ok || len(p.Path) > 0 || matters[idOf(p)] >= level {
+		if ok && len(p.Path) > 0 && level > passedOn {
+			level = byElement
+		} else if ok && len(p.Path) > 0 {
+			return false
+		}
+		if !ok || matters[idOf(p)] >= level {
 			return false
 		}
 		matters[idOf(p)] = level
@@ -109,8 +116,8 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 					continue
 				}
 				level := matters[idOf(*in.Dst)]
-				if name := calledFunction(in); level > passedOn && (name == "gettype" || typeTests[name] != "") {
-					level = byType
+				if name := calledFunction(in); level > passedOn && (name == "gettype" || typeTests[name] != "" || in.Op == ir.OpConstruct) {
+					level = min(level, byType)
 				}
 				for _, v := range in.Args {
 					more = need(v, level) || more
@@ -124,7 +131,7 @@ func switchesOf(fn *ir.Function) (switches []choice) {
 			continue
 		}
 		if level > 0 && !p.ByRef && !p.Variadic {
-			switches = append(switches, choice{param: i, typeOnly: level == byType, keyOnly: level == byKey})
+			switches = append(switches, choice{param: i, typeOnly: level == byType, keyOnly: level == byKey, hollow: level == byElement})
 		}
 	}
 	return switches
@@ -157,6 +164,8 @@ func foldable(in *ir.Instr) bool {
 		return true
 	case ir.OpUnary:
 		return in.Name == "!"
+	case ir.OpConstruct:
+		return in.Name == "isset" || in.Name == "empty"
 	case ir.OpCast:
 		return in.Name == "string"
 	case ir.OpCall:
@@ -243,6 +252,8 @@ func (eng *Engine) findSwitches() {
 // value.
 func (c choice) level() int {
 	switch {
+	case c.hollow:
+		return -1
 	case c.typeOnly:
 		return 0
 	case c.keyOnly:
@@ -416,6 +427,11 @@ func (a *analysis) given(t *unit, given map[int]ir.Value, sort sortOfRequest) re
 			}
 		} else if p.Default != nil {
 			k, ok = knownConst(*p.Default)
+		} else if p.Hollow {
+			k, ok = known{detail: hollow}, true
+		}
+		if s.hollow && k.detail != hollow && k.typeName() != "NULL" {
+			ok = false
 		}
 		if !ok {
 			key.WriteString("?\x00")

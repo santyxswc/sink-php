@@ -1,0 +1,560 @@
+# Standard library functions whose result says something about what they are
+# given and holds none of it: a number, yes or no, or a name from a fixed list.
+# strings.yaml has the ones that work on text.
+
+version: 1
+
+sanitizers:
+  # Names of types and other answers from a fixed list.
+  - id: php.gettype
+    function: gettype
+    removes: all
+  - id: php.get-debug-type
+    function: get_debug_type
+    removes: all
+  - id: php.filetype
+    function: filetype
+    removes: all
+  - id: php.mb-detect-encoding
+    function: mb_detect_encoding
+    removes: all
+  - id: php.json-last-error-msg
+    function: json_last_error_msg
+    removes: all
+  - id: php.preg-last-error-msg
+    function: preg_last_error_msg
+    removes: all
+  - id: php.date-default-timezone-get
+    function: date_default_timezone_get
+    removes: all
+  - id: php.php-sapi-name
+    function: php_sapi_name
+    removes: all
+  - id: php.php-uname
+    function: php_uname
+    removes: all
+  - id: php.phpversion
+    function: phpversion
+    removes: all
+  - id: php.soundex
+    function: soundex
+    removes: all
+  - id: php.metaphone
+    function: metaphone
+    removes: all
+
+  # Numbers.
+  - id: php.array-sum
+    function: array_sum
+    removes: all
+  - id: php.array-product
+    function: array_product
+    removes: all
+  - id: php.intdiv
+    function: intdiv
+    removes: all
+  - id: php.fmod
+    function: fmod
+    removes: all
+  - id: php.pow
+    function: pow
+    removes: all
+  - id: php.exp
+    function: exp
+    removes: all
+  - id: php.log
+    function: log
+    removes: all
+  - id: php.log10
+    function: log10
+    removes: all
+  - id: php.log2
+    function: log2
+    removes: all
+  - id: php.sqrt
+    function: sqrt
+    removes: all
+  - id: php.sin
+    function: sin
+    removes: all
+  - id: php.cos
+    function: cos
+    removes: all
+  - id: php.tan
+    function: tan
+    removes: all
+  - id: php.pi
+    function: pi
+    removes: all
+  - id: php.lcg-value
+    function: lcg_value
+    removes: all
+  - id: php.mt-getrandmax
+    function: mt_getrandmax
+    removes: all
+  - id: php.getrandmax
+    function: getrandmax
+    removes: all
+  - id: php.microtime
+    function: microtime
+    removes: all
+  - id: php.hrtime
+    function: hrtime
+    removes: all
+  - id: php.ip2long
+    function: ip2long
+    removes: all
+  - id: php.gmmktime
+    function: gmmktime
+    removes: all
+  - id: php.idate
+    function: idate
+    removes: all
+  - id: php.cal-days-in-month
+    function: cal_days_in_month
+    removes: all
+  - id: php.easter-date
+    function: easter_date
+    removes: all
+  - id: php.spl-object-id
+    function: spl_object_id
+    removes: all
+  - id: php.memory-get-usage
+    function: memory_get_usage
+    removes: all
+  - id: php.memory-get-peak-usage
+    function: memory_get_peak_usage
+    removes: all
+  - id: php.getmypid
+    function: getmypid
+    removes: all
+  - id: php.posix-getuid
+    function: posix_getuid
+    removes: all
+  - id: php.posix-getpid
+    function: posix_getpid
+    removes: all
+  - id: php.iterator-count
+    function: iterator_count
+    removes: all
+  - id: php.func-num-args
+    function: func_num_args
+    removes: all
+
+  # Lengths, positions and comparisons of text.
+  - id: php.iconv-strlen
+    function: iconv_strlen
+    removes: all
+  - id: php.grapheme-strlen
+    function: grapheme_strlen
+    removes: all
+  - id: php.mb-strwidth
+    function: mb_strwidth
+    removes: all
+  - id: php.substr-count
+    function: substr_count
+    removes: all
+  - id: php.mb-substr-count
+    function: mb_substr_count
+    removes: all
+  - id: php.str-word-count
+    function: str_word_count
+    removes: all
+  - id: php.strncmp
+    function: strncmp
+    removes: all
+  - id: php.strncasecmp
+    function: strncasecmp
+    removes: all
+  - id: php.strnatcmp
+    function: strnatcmp
+    removes: all
+  - id: php.strnatcasecmp
+    function: strnatcasecmp
+    removes: all
+  - id: php.strcoll
+    function: strcoll
+    removes: all
+  - id: php.substr-compare
+    function: substr_compare
+    removes: all
+  - id: php.strripos
+    function: strripos
+    removes: all
+  - id: php.mb-strpos
+    function: mb_strpos
+    removes: all
+  - id: php.mb-stripos
+    function: mb_stripos
+    removes: all
+  - id: php.mb-strrpos
+    function: mb_strrpos
+    removes: all
+  - id: php.mb-strripos
+    function: mb_strripos
+    removes: all
+  - id: php.iconv-strpos
+    function: iconv_strpos
+    removes: all
+  - id: php.strspn
+    function: strspn
+    removes: all
+  - id: php.strcspn
+    function: strcspn
+    removes: all
+  - id: php.similar-text
+    function: similar_text
+    removes: all
+  - id: php.levenshtein
+    function: levenshtein
+    removes: all
+  - id: php.mb-ord
+    function: mb_ord
+    removes: all
+  - id: php.version-compare
+    function: version_compare
+    removes: all
+  - id: php.hash-equals
+    function: hash_equals
+    removes: all
+  - id: php.mb-check-encoding
+    function: mb_check_encoding
+    removes: all
+  - id: php.password-needs-rehash
+    function: password_needs_rehash
+    removes: all
+  - id: php.ctype-space
+    function: ctype_space
+    removes: all
+  - id: php.ctype-punct
+    function: ctype_punct
+    removes: all
+  - id: php.ctype-cntrl
+    function: ctype_cntrl
+    removes: all
+  - id: php.ctype-graph
+    function: ctype_graph
+    removes: all
+  - id: php.ctype-print
+    function: ctype_print
+    removes: all
+
+  # Questions about a value or the program, answered with yes or no.
+  - id: php.is-callable
+    function: is_callable
+    removes: all
+  - id: php.is-countable
+    function: is_countable
+    removes: all
+  - id: php.is-iterable
+    function: is_iterable
+    removes: all
+  - id: php.is-object
+    function: is_object
+    removes: all
+  - id: php.is-resource
+    function: is_resource
+    removes: all
+  - id: php.is-scalar
+    function: is_scalar
+    removes: all
+  - id: php.is-nan
+    function: is_nan
+    removes: all
+  - id: php.is-finite
+    function: is_finite
+    removes: all
+  - id: php.is-infinite
+    function: is_infinite
+    removes: all
+  - id: php.is-a
+    function: is_a
+    removes: all
+  - id: php.is-subclass-of
+    function: is_subclass_of
+    removes: all
+  - id: php.array-is-list
+    function: array_is_list
+    removes: all
+  - id: php.key-exists
+    function: key_exists
+    removes: all
+  - id: php.function-exists
+    function: function_exists
+    removes: all
+  - id: php.class-exists
+    function: class_exists
+    removes: all
+  - id: php.interface-exists
+    function: interface_exists
+    removes: all
+  - id: php.trait-exists
+    function: trait_exists
+    removes: all
+  - id: php.enum-exists
+    function: enum_exists
+    removes: all
+  - id: php.method-exists
+    function: method_exists
+    removes: all
+  - id: php.property-exists
+    function: property_exists
+    removes: all
+  - id: php.defined
+    function: defined
+    removes: all
+  - id: php.extension-loaded
+    function: extension_loaded
+    removes: all
+  - id: php.headers-sent
+    function: headers_sent
+    removes: all
+  - id: php.filter-has-var
+    function: filter_has_var
+    removes: all
+
+  # Files: what is known of them, and whether an operation worked.
+  - id: php.is-link
+    function: is_link
+    removes: all
+  - id: php.is-readable
+    function: is_readable
+    removes: all
+  - id: php.is-writable
+    function: is_writable
+    removes: all
+  - id: php.is-writeable
+    function: is_writeable
+    removes: all
+  - id: php.is-executable
+    function: is_executable
+    removes: all
+  - id: php.is-uploaded-file
+    function: is_uploaded_file
+    removes: all
+  - id: php.fileatime
+    function: fileatime
+    removes: all
+  - id: php.filectime
+    function: filectime
+    removes: all
+  - id: php.fileperms
+    function: fileperms
+    removes: all
+  - id: php.fileowner
+    function: fileowner
+    removes: all
+  - id: php.filegroup
+    function: filegroup
+    removes: all
+  - id: php.fileinode
+    function: fileinode
+    removes: all
+  - id: php.disk-free-space
+    function: disk_free_space
+    removes: all
+  - id: php.disk-total-space
+    function: disk_total_space
+    removes: all
+  - id: php.touch
+    function: touch
+    removes: all
+  - id: php.chmod
+    function: chmod
+    removes: all
+  - id: php.chown
+    function: chown
+    removes: all
+  - id: php.chgrp
+    function: chgrp
+    removes: all
+  - id: php.link
+    function: link
+    removes: all
+  - id: php.symlink
+    function: symlink
+    removes: all
+  - id: php.flock
+    function: flock
+    removes: all
+  - id: php.feof
+    function: feof
+    removes: all
+  - id: php.fflush
+    function: fflush
+    removes: all
+  - id: php.ftell
+    function: ftell
+    removes: all
+  - id: php.fseek
+    function: fseek
+    removes: all
+  - id: php.rewind
+    function: rewind
+    removes: all
+  - id: php.fpassthru
+    function: fpassthru
+    removes: all
+  - id: php.getimagesize
+    function: getimagesize
+    removes: all
+  - id: php.exif-imagetype
+    function: exif_imagetype
+    removes: all
+  - id: php.imagesx
+    function: imagesx
+    removes: all
+  - id: php.imagesy
+    function: imagesy
+    removes: all
+
+  # Functions that change an array in place and return whether they could, or how many elements it has now.
+  - id: php.array-push
+    function: array_push
+    removes: all
+  - id: php.array-unshift
+    function: array_unshift
+    removes: all
+  - id: php.array-multisort
+    function: array_multisort
+    removes: all
+  - id: php.sort
+    function: sort
+    removes: all
+  - id: php.rsort
+    function: rsort
+    removes: all
+  - id: php.usort
+    function: usort
+    removes: all
+  - id: php.uasort
+    function: uasort
+    removes: all
+  - id: php.uksort
+    function: uksort
+    removes: all
+  - id: php.ksort
+    function: ksort
+    removes: all
+  - id: php.krsort
+    function: krsort
+    removes: all
+  - id: php.asort
+    function: asort
+    removes: all
+  - id: php.arsort
+    function: arsort
+    removes: all
+  - id: php.natsort
+    function: natsort
+    removes: all
+  - id: php.natcasesort
+    function: natcasesort
+    removes: all
+  - id: php.shuffle
+    function: shuffle
+    removes: all
+
+  # Functions that are run for what they do.
+  - id: php.define
+    function: define
+    removes: all
+  - id: php.trigger-error
+    function: trigger_error
+    removes: all
+  - id: php.error-log
+    function: error_log
+    removes: all
+  - id: php.error-reporting
+    function: error_reporting
+    removes: all
+  - id: php.http-response-code
+    function: http_response_code
+    removes: all
+  - id: php.set-time-limit
+    function: set_time_limit
+    removes: all
+  - id: php.sleep
+    function: sleep
+    removes: all
+  - id: php.usleep
+    function: usleep
+    removes: all
+  - id: php.date-default-timezone-set
+    function: date_default_timezone_set
+    removes: all
+  - id: php.session-status
+    function: session_status
+    removes: all
+  - id: php.session-destroy
+    function: session_destroy
+    removes: all
+  - id: php.session-regenerate-id
+    function: session_regenerate_id
+    removes: all
+  - id: php.ob-start
+    function: ob_start
+    removes: all
+  - id: php.ob-end-clean
+    function: ob_end_clean
+    removes: all
+  - id: php.ob-get-length
+    function: ob_get_length
+    removes: all
+  - id: php.ob-get-level
+    function: ob_get_level
+    removes: all
+  - id: php.ignore-user-abort
+    function: ignore_user_abort
+    removes: all
+  - id: php.connection-status
+    function: connection_status
+    removes: all
+  - id: php.connection-aborted
+    function: connection_aborted
+    removes: all
+  - id: php.gc-collect-cycles
+    function: gc_collect_cycles
+    removes: all
+  - id: php.checkdnsrr
+    function: checkdnsrr
+    removes: all
+  - id: php.curl-setopt
+    function: curl_setopt
+    removes: all
+  - id: php.curl-setopt-array
+    function: curl_setopt_array
+    removes: all
+  - id: php.curl-errno
+    function: curl_errno
+    removes: all
+  - id: php.openssl-verify
+    function: openssl_verify
+    removes: all
+  - id: php.openssl-sign
+    function: openssl_sign
+    removes: all
+  - id: php.json-last-error
+    function: json_last_error
+    removes: all
+  - id: php.preg-last-error
+    function: preg_last_error
+    removes: all
+  - id: php.mysql-errno
+    function: mysql_errno
+    removes: all
+
+propagators:
+  # The text comes from the format. The time is a number.
+  - id: php.date
+    function: date
+    from: arg[0]
+  - id: php.gmdate
+    function: gmdate
+    from: arg[0]
+  - id: php.strftime
+    function: strftime
+    from: arg[0]
+  - id: php.gmstrftime
+    function: gmstrftime
+    from: arg[0]

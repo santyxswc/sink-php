@@ -1060,6 +1060,7 @@ The code is `internal/taint/constant.go`. Before the taint analysis, each functi
 | The value | `$n = 'id'` |
 | One of up to 32 texts | `$n = $c ? 'id' : 'name'`, or the variable of `foreach (['id', 'name'] as $n)` |
 | How the text starts | `$n = 'list_' . $c` |
+| That it is an array without elements | `$options = []` |
 | The type | `(int) $x`, an array literal |
 | Nothing | |
 
@@ -1071,6 +1072,7 @@ Two paths that join keep what they have in common. What is known is then written
 * `$$n` becomes the variable, or a read or write of one of several. When only the start is known, `${'f_' . $k} = $v` taints the variables whose names start with `f_`, and no other. In the same way `$n = $sort . '_sort'; $$n = $v` taints the ones that end with `_sort`. A call to a function may change a global variable, and `$n` is then no longer known, unless it is a function of PHP that runs no code of the program, such as `strtolower()`.
 * `$fn($x)` with `$fn = 'intval'` becomes `intval($x)`.
 * `settype($x, 'integer')` becomes `$x = (int) $x`, and `gettype()` and `is_array()` of a known type are constants. In `get_var('start', 0)`, a function that converts a parameter of the request to the type of its default, the result is a number.
+* `isset()`, `empty()` and an element of `null` or of an array without elements are constants. In `function show($v, $options = [])`, a call without options does not take the branch of `isset($options['raw'])`. As soon as something may add an element, nothing is known.
 
 Deciding a branch may settle other values, so this is done again until nothing changes, at most 4 times.
 
@@ -1136,7 +1138,7 @@ echo esc($_GET['b'], true);
 
 One summary for both calls would say that `$v` comes back as it was. When a call gives a literal to such a parameter, or leaves out one with a literal default, it uses a summary of the function with that value written in ([Constant propagation](#constant-propagation)). Only the second `echo` is reported.
 
-The parameters that get this treatment are the ones whose value decides a branch or names a function, a variable or a type, directly or through what is computed from them, and the ones with a literal default that the function passes on, as in a wrapper. A parameter without a default that is only passed on counts as much as in the function that gets it: in `function variable($name, $default) { return $this->read($name, $default); }` it is `read()` that looks at the type of `$default`, so `variable('id', 0)` is a number. If only the type of a parameter is tested (`is_int($v)`), only its type tells the calls apart: the many texts a function like `quote()` is called with are one case.
+The parameters that get this treatment are the ones whose value decides a branch or names a function, a variable or a type, directly or through what is computed from them, and the ones with a literal default that the function passes on, as in a wrapper. A parameter without a default that is only passed on counts as much as in the function that gets it: in `function variable($name, $default) { return $this->read($name, $default); }` it is `read()` that looks at the type of `$default`, so `variable('id', 0)` is a number. If only the type of a parameter is tested (`is_int($v)`), only its type tells the calls apart: the many texts a function like `quote()` is called with are one case. If only its elements are tested (`$options['raw']`), what tells the calls apart is whether it has none.
 
 A constant that stands for a number is known by its value (`internal/taint/number.go`): the ones that the program defines once with `define()`, those of its classes (`const INT = 1`, also when they are inherited), and the `FILTER_*` of PHP. So `$filter == FILTER_VALIDATE_INT` is decided when the call gives another filter, or leaves the default. A constant to which a class below gives another value is not known, since `static::INT` may be either.
 
@@ -1219,6 +1221,8 @@ foreach ($ids as $k => $id) {
 On the ways through the body that leave the element as it was, the copy in `$id` goes to the new array, with what the check said about it. This needs `$id` to be still the element: a body that assigns it, or passes it by reference, is not read this way. Only the blocks that come back to the head of the loop count, so a `try` around the whole page does not matter: its `catch` sees the array as it was.
 
 **Callbacks.** The code is `internal/taint/callback.go`. PHP calls a function on behalf of the code in `array_map('trim', $list)`. Before the analysis, such a call is replaced by the ones that PHP makes, so the summaries, the rules and the checks apply as in any other call:
+
+The functions that add elements to an array in place are written out in the same way (`internal/taint/append.go`): `array_push($a, $v)` and `array_unshift($a, $v)` are `$a[] = $v`, and `array_splice()` adds each element of its last argument.
 
 ```text
 t1 = array()

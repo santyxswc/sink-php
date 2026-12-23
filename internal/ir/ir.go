@@ -272,6 +272,7 @@ type Param struct {
 	Promoted bool   // constructor promotion: also assigned to $this->Name on entry
 	Optional bool   // it has a default value
 	Default  *Const // the default value when it is a literal or a named constant; nil when absent or computed
+	Hollow   bool   // the default value is an array without elements
 }
 
 // Capture is a variable a closure takes from the scope that creates it.

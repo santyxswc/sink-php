@@ -765,7 +765,7 @@ func (l *lowerer) classDecl(n *ts.Node, kind ir.ClassKind, name string) {
 						continue
 					}
 					if nameNode := l.child(&el, "name"); nameNode != nil {
-						class.Props = append(class.Props, ir.Prop{Name: strings.TrimPrefix(l.text(nameNode), "$"), Static: static, Type: declared, Class: l.typeClass(declared)})
+						class.Props = append(class.Props, ir.Prop{Name: strings.TrimPrefix(l.text(nameNode), "$"), Static: static, Type: declared, Class: l.typeClass(declared), Texts: l.defaultTexts(&el)})
 					}
 				}
 			case "use_declaration":

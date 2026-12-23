@@ -327,6 +327,10 @@ type Prop struct {
 	Static bool
 	Type   string // as written; empty when absent
 	Class  string // resolved class name when the type is one class
+
+	// Texts are the texts in the default value: the only one, or those that
+	// are elements of an array.
+	Texts []string
 }
 
 // File is the result of lowering one source file.

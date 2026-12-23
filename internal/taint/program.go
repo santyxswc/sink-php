@@ -125,10 +125,11 @@ type program struct {
 
 	given map[string]map[string]string // the class of what properties are given (see receiver.go)
 
-	numbers  map[string]string // the numbers that constants stand for, by name; empty when it is not one (see number.go)
-	patterns map[string]string // the constants that hold a regular expression, by name (see pattern.go)
-	pieces   map[string]string // the other texts too, for the expressions put together from them
-	labels   map[string]string // the constants of classes that hold a text, by name (see label.go)
+	numbers  map[string]string   // the numbers that constants stand for, by name; empty when it is not one (see number.go)
+	patterns map[string]string   // the constants that hold a regular expression, by name (see pattern.go)
+	pieces   map[string]string   // the other texts too, for the expressions put together from them
+	labels   map[string]string   // the constants of classes that hold a text, by name (see label.go)
+	naming   map[string][]string // the superglobals that the default values of properties name (see superglobal.go)
 
 	refs      references      // the arguments that calls may change
 	globals   map[string]bool // the global variables that functions write
@@ -212,6 +213,7 @@ func newProgram(files []*ir.File, workers int) *program {
 	}
 	p.findOpaque()
 	p.findPropertyClasses()
+	p.findNamed(files)
 	p.prepare(workers)
 	return p
 }

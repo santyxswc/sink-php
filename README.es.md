@@ -209,6 +209,7 @@ sink-php no es sólido (sound) ni pretende serlo. Cero hallazgos no significa qu
 - Las funciones dinámicas se aproximan: `$$x`, `eval`, reflexión, llamadas dinámicas e includes sin directorio constante.
 - No se siguen referencias ni alias (`&$x`), salvo los parámetros por referencia y el `foreach` por referencia.
 - Laravel es el único framework modelado.
+- Cuando una aplicación saca su objeto de petición de un contenedor de servicios, no se ve lo que ese objeto guarda y casi no hay hallazgos. phpBB y Kanboard están escritos así.
 - La precisión en aplicaciones grandes es baja. En muestras al azar de hallazgos en dos proyectos reales, comprobados uno a uno en el código, ninguno de 60 era real en la v0.5.0, 3 de 60 a mitad de camino hacia la v0.6.0 y 11 de 60 (18 %) después de ella. Esos dos proyectos sirvieron además para mejorar la herramienta. En otros cuatro que no se usaron para eso, ninguno de 120 era real: 60 en FreshRSS y Piwigo, y 60 en Cacti y osTicket. Los hallazgos pasaron de 1459 a 35 en un proyecto y de 721 a 56 en el otro; lo que queda sigue siendo sobre todo ruido, [con sus causas](docs/evaluation.md#large-real-projects) (en inglés).
 
 Consulta [docs/design.md](docs/design.md) y [docs/evaluation.md](docs/evaluation.md) para la lista completa.

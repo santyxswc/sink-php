@@ -225,18 +225,48 @@ func (l *lowerer) constants(n *ts.Node, prefix string) {
 		if len(parts) != 2 {
 			continue
 		}
-		if kind := l.kind(&parts[1]); kind != "string" && kind != "encapsed_string" {
-			continue
-		}
-		c, ok := l.expr(&parts[1]).(ir.Const)
-		if !ok || c.Kind != ir.ConstString {
+		text, ok := l.literalText(&parts[1])
+		if !ok {
 			continue
 		}
 		if l.file.Texts == nil {
 			l.file.Texts = map[string]string{}
 		}
-		l.file.Texts[prefix+l.text(&parts[0])] = c.Text
+		l.file.Texts[prefix+l.text(&parts[0])] = text
 	}
+}
+
+// literalText returns the text of an expression that is written as one.
+func (l *lowerer) literalText(n *ts.Node) (string, bool) {
+	if kind := l.kind(n); kind != "string" && kind != "encapsed_string" {
+		return "", false
+	}
+	c, ok := l.expr(n).(ir.Const)
+	return c.Text, ok && c.Kind == ir.ConstString
+}
+
+// defaultTexts returns the texts in the default value of a property: the
+// value itself, or the elements of an array.
+func (l *lowerer) defaultTexts(prop *ts.Node) (texts []string) {
+	parts := l.kids(prop)
+	if len(parts) < 2 {
+		return nil
+	}
+	value := &parts[len(parts)-1]
+	if text, ok := l.literalText(value); ok {
+		return []string{text}
+	}
+	if l.kind(value) != "array_creation_expression" {
+		return nil
+	}
+	for _, el := range l.kids(value) {
+		if element := l.kids(&el); l.kind(&el) == "array_element_initializer" && len(element) > 0 {
+			if text, ok := l.literalText(&element[len(element)-1]); ok {
+				texts = append(texts, text)
+			}
+		}
+	}
+	return texts
 }
 
 func (l *lowerer) namedClass(n *ts.Node, kind ir.ClassKind) {

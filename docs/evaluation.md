@@ -520,6 +520,7 @@ at random, and each was read in the code along its trace. Nothing was run.
 | None | v0.8.0 | 35 / 56 | | | | |
 | None, Cacti / osTicket | v1.0.0, see below | 526 / 681 | | | | |
 | None, Cacti / osTicket | after v1.0.0, see below | 333 / 681 | | | | |
+| Sixth, seed 20261227, **two other projects again**: Kanboard 1.2.60 / phpBB 3.3.20 | after v1.0.0 | 25 / 0 | 25 (all) | 0 | 0 | 25 |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -585,6 +586,22 @@ of a list came out of an element that the function never writes, such as
 `$_SESSION['sess_user_id']`. The other ten projects used for measuring give the
 same report. Of the 333, 185 start in the installer, which writes one setting
 over the array of all of them.
+
+The sixth sample was too small to say much about precision, and showed other
+things instead. The two projects were drawn from a list of 20 that was fixed
+before any scan.
+
+- **v1.0.0 could not scan Kanboard at all.** It ended with a panic, because of
+  an array key with a control character. Fixed afterwards.
+- **24 of its 25 findings went through its unit tests**, which build the
+  objects and call the application. No request runs a test. Fixed afterwards:
+  one finding is left, a search text kept in the session that selects what is
+  shown and is not shown itself.
+- **The 0 of phpBB does not mean that it is clean.** The analysis does not see
+  its input. phpBB reads the request with `$GLOBALS[$name]`, which is
+  understood now, inside an object that comes from a container of services,
+  which is not. Kanboard gets its request from a container too, so its single
+  finding says as little.
 
 A finding counts as true when the code lets request data reach the sink in a
 harmful form. None was confirmed by running the application. The real flows

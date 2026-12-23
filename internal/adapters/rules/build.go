@@ -457,18 +457,22 @@ func (b *builder) sanitizer(path string, n *yaml.Node) {
 		return
 	}
 	if r.Within.Kind != 0 {
-		// The function escapes for a quoted literal: what it removes is
-		// removed between quotes only.
+		// The function escapes for one place: for a quoted literal, or for
+		// a script of the page.
 		where, err := name(path, &r.Within, "within")
 		if err != nil {
 			b.fail(err)
 			return
 		}
-		if where != "quotes" {
-			b.fail(nodeError(path, &r.Within, "within is quotes, found %q", where))
+		switch where {
+		case "quotes":
+			flow.Removes, flow.Quoted = 0, removes
+		case "script":
+			flow.Removes, flow.Script = 0, removes
+		default:
+			b.fail(nodeError(path, &r.Within, "within is quotes or script, found %q", where))
 			return
 		}
-		flow.Removes, flow.Quoted = 0, removes
 	}
 	b.m.Flows = append(b.m.Flows, flow)
 }

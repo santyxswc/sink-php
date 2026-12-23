@@ -267,9 +267,9 @@ func TestSemanticErrors(t *testing.T) {
 		{"when without arg", map[string]string{
 			"a.yaml": header + "sanitizers:\n  - id: s\n    function: f\n    removes: all\n    when: { is: [A] }\n",
 		}, `pack/a.yaml:22:11: missing required key "arg"`},
-		{"within something else than quotes", map[string]string{
+		{"within something else than quotes or a script", map[string]string{
 			"a.yaml": header + "sanitizers:\n  - id: s\n    function: esc\n    removes: [sql]\n    within: brackets\n",
-		}, `pack/a.yaml:22:13: within is quotes, found "brackets"`},
+		}, `pack/a.yaml:22:13: within is quotes or script, found "brackets"`},
 		{"guard without arg", map[string]string{
 			"a.yaml": header + "guards:\n  - id: g\n    function: ok\n    removes: all\n",
 		}, `pack/a.yaml:19:5: missing required key "arg"`},

@@ -1237,6 +1237,15 @@ The callback may be a name (`'trim'`, `'Text::clean'`), an array (`[$this, 'clea
 
 It is kept like a [guard](#validation-guards), so it must hold on every path that reaches the `echo`. The summary of a function says whether it always leaves such a type, and whether it may set another one, in which case what it prints is reported as usual. The type is forgotten after a `header()` whose text is not known, after `header_remove()` and after an `include`. One output is reported in spite of its type: a value followed by a parenthesis, as in `echo $callback . '(' . $json . ')'`. Another page loads that response as a script, and the value chooses what runs. A type set by the script that includes a file is not seen inside that file.
 
+**JSON in a script of the page.** The code is `internal/adapters/phpfrontend/script.go` and `internal/taint/quote.go`. What `json_encode()` gives is a value of JavaScript, with every `/` written `\/`, so it cannot end the script that it is in. Printed in the HTML around it, it is as dangerous as before:
+
+```php
+<script>var name = <?= json_encode($_GET['name']) ?>;</script>
+<p><?= json_encode($_GET['name']) ?></p>
+```
+
+Only the second one is reported. The frontend marks an `echo` or `print` when every value in it, other than its constants, stands in a script and outside quotes; it goes by the tags and quotes in the HTML before the code and in the constants that are printed with it. The rest is the machinery of the [quoting context](#quoting-context): `json_encode()` moves the kind `html` to its second bit, and an `echo` without the mark moves it to the third, where it counts. So a function that wraps `json_encode()` is safe in a script too. With `JSON_UNESCAPED_SLASHES` and without `JSON_HEX_TAG`, or with flags that are not known, the call removes nothing. When what is printed before the code is not known, the `echo` is not marked.
+
 **Array functions.** `implode`, `array_values`, `reset`, `end` and similar give back the values of an array, `array_keys` and `key` the keys (`internal/taint/array.go`). `(array) $x` keeps the elements and the keys of an array apart.
 
 A property without a declared type has the class of what it is given: after `$this->smtp = new SMTP()`, a call on `$this->smtp` runs a method of `SMTP`. All the writes in the class, in its family and on objects of unknown class must agree; `null` and `false` do not count (`internal/taint/receiver.go`). A type such as `PDOStatement|false` names one class.
@@ -1728,7 +1737,7 @@ A file whose name ends in `.blade.php` is translated to the PHP it stands for be
 | `@each('v', $items, 'item')` | `echo view('v', ['item' => $items])->render()`. |
 | `@component(args)` | `echo view(args)->render()`. |
 | `@php(code)` and `@php ... @endphp` | `<?php code; ?>`. |
-| `@json(x)`, `@js(x)` | `echo json_encode(x)`. It is not a sanitizer. |
+| `@json(x)`, `@js(x)` | `echo json_encode(x)`. It is safe in a script of the page and nowhere else. |
 | `@lang`, `@choice`, `@section('k', v)`, `@yield('k', v)` | `echo e(...)`. |
 | `@unset(x)`, `@dd(x)`, `@dump(x)` | `unset(x)` and `dump(x)`. |
 | `@section`, `@yield('k')`, `@push`, `@slot`, `@class`, `@checked`, `@csrf`, `@props` and the other directives that print static text or mark a block | Nothing. Their arguments are dropped, and the content between a pair of them is translated where it stands. |

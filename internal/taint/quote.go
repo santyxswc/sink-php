@@ -7,7 +7,12 @@
 
 package taint
 
-import "github.com/santyxswc/sink-php/internal/ir"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/santyxswc/sink-php/internal/ir"
+)
 
 // A kind has three bits in an item. The first is the kind itself: the data
 // is dangerous wherever it goes. The second says that the data was escaped
@@ -97,11 +102,13 @@ func (f fact) each(do func(item) item) fact {
 }
 
 // bare returns the fact of a value that is put outside quotes: escaping
-// did not help. The items it changes get a step that says so.
-func (f fact) bare(path string, span ir.Span) fact {
+// did not help. The items it changes get a step that says so. The kinds of the
+// page are left as they are: what json_encode gives is safe or not depending on
+// where it is printed (see outsideScripts).
+func (f fact) bare(path string, span ir.Span, page Kinds) fact {
 	changed := false
 	for _, it := range f {
-		if it.kinds>>escapedShift&plainKinds != 0 {
+		if it.kinds>>escapedShift&plainKinds&^page != 0 {
 			changed = true
 		}
 	}
@@ -110,7 +117,7 @@ func (f fact) bare(path string, span ir.Span) fact {
 	}
 	out := make(fact, len(f))
 	for i, it := range f {
-		if moved := it.kinds >> escapedShift & plainKinds; moved != 0 {
+		if moved := it.kinds >> escapedShift & plainKinds &^ page; moved != 0 {
 			it.kinds = it.kinds&^(moved<<escapedShift) | moved<<bareShift
 			if it.label == labelSource {
 				it.why = it.why.extend(path, span, "placed outside quotes, where the escaping does not protect")
@@ -122,11 +129,12 @@ func (f fact) bare(path string, span ir.Span) fact {
 }
 
 // quoted returns the fact of a value that is put between quotes: what was
-// escaped is safe there.
-func (f fact) quoted() fact {
+// escaped is safe there. The kinds of the page are left as they are.
+func (f fact) quoted(page Kinds) fact {
+	keep := plainKinds | planes(page)
 	changed := false
 	for _, it := range f {
-		if it.kinds&^plainKinds != 0 {
+		if it.kinds&^keep != 0 {
 			changed = true
 		}
 	}
@@ -135,11 +143,58 @@ func (f fact) quoted() fact {
 	}
 	var out fact
 	for _, it := range f {
-		if it.kinds &= plainKinds; it.kinds != 0 {
+		if it.kinds &= keep; it.kinds != 0 {
 			out = append(out, it)
 		}
 	}
 	return out
+}
+
+// outsideScripts returns the fact of a value that is printed where it is read
+// as HTML: what json_encode did to it does not help.
+func (f fact) outsideScripts(page Kinds) fact {
+	return f.each(func(it item) item {
+		moved := it.kinds >> escapedShift & page
+		it.kinds = it.kinds&^(moved<<escapedShift) | moved<<bareShift
+		return it
+	})
+}
+
+// keepsTags reports whether a call of json_encode leaves </script> as it is.
+// It writes / as \/ unless it is told not to. Flags that are not known count
+// as telling it.
+func (a *analysis) keepsTags(in *ir.Instr) bool {
+	if len(in.Args) < 2 {
+		return false
+	}
+	keeps, safe := false, false
+	var read func(v ir.Value) bool // false when a flag is not known
+	read = func(v ir.Value) bool {
+		switch v := v.(type) {
+		case ir.Const:
+			if v.Kind == ir.ConstInt && v.Alias == "" {
+				n, err := strconv.ParseInt(v.Text, 0, 64)
+				keeps, safe = keeps || n&64 != 0, safe || n&1 != 0
+				return err == nil
+			}
+			name := lastPart(v.Text)
+			keeps, safe = keeps || name == "JSON_UNESCAPED_SLASHES", safe || name == "JSON_HEX_TAG"
+			return strings.HasPrefix(name, "JSON_")
+		case ir.Place:
+			if !v.IsTemp() {
+				return false
+			}
+			for _, blk := range a.fn.Blocks {
+				if at := definition(blk, v.ID, len(blk.Instrs)); at >= 0 {
+					made := &blk.Instrs[at]
+					return made.Op == ir.OpBinary && made.Name == "|" && len(made.Args) == 2 && read(made.Args[0]) && read(made.Args[1])
+				}
+			}
+		}
+		return false
+	}
+	known := read(in.Args[1])
+	return !safe && (keeps || !known)
 }
 
 // quoteState is where a piece of text leaves its reader: outside quotes or
@@ -295,9 +350,9 @@ func (a *analysis) concat(e *env, in *ir.Instr) fact {
 			// built so far, or a value whose place is decided by
 			// whoever uses the result.
 		case s == quoteNone:
-			f = f.bare(a.path, in.Span)
+			f = f.bare(a.path, in.Span, a.eng.model.Response)
 		case s == quoteSingle || s == quoteDouble:
-			f = f.quoted()
+			f = f.quoted(a.eng.model.Response)
 		}
 		out = join(out, f)
 		end := quoteNone

@@ -131,6 +131,9 @@ func (in Instr) String() string {
 		b.WriteString(in.callString())
 	case OpConstruct, OpInclude:
 		b.WriteString(in.Name + "(" + valueList(in.Args) + ")")
+		if in.Script {
+			b.WriteString(" in a script")
+		}
 	case OpGlobal:
 		b.WriteString("global " + in.Dst.String())
 	case OpStatic:

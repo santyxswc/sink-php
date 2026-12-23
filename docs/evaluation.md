@@ -524,7 +524,7 @@ at random, and each was read in the code along its trace. Nothing was run.
 | Seventh, seed 20261228, **two other projects again**: OpenEMR 8.6.0 / MyBB 1.8.41 | during v1.2.0 | 387 / 1542 | 30 + 30 | 1 | 1 | 58 |
 | None, OpenEMR / MyBB | v1.2.0, with the causes of the seventh sample fixed as marked below | 291 / 366 | | | | |
 | Eighth, seed 20261229, **two other projects again**: phpMyAdmin 5.2.3 / BookStack 26.12.1 | after v1.2.0 | 1050 / 7 | 30 + 7 (all) | 1 | 3 | 33 |
-| None, phpMyAdmin / BookStack | after v1.2.0, with the causes of the eighth sample fixed as marked below | 674 / 0 | | | | |
+| None, phpMyAdmin / BookStack | after v1.2.0, with the causes of the eighth sample fixed as marked below | 252 / 0 | | | | |
 
 One finding of the third sample could not be decided, because it ends in a
 library that is not in the repository.
@@ -648,11 +648,12 @@ The 95% interval goes from 0% to 14%. What the false positives had in common:
 | The name of a table put between backticks, with the ones it has doubled | Fixed after v1.2.0 |
 | An element of the session is copied to itself, or its key is a setting of PHP or a property of the object, and it was taken for any element. 255 findings of phpMyAdmin | Fixed after v1.2.0 |
 | The method of an enum that gives one of its cases, the class asked to a container, `@inject` in a template, the column of `orderBy()`. The findings of BookStack | Fixed after v1.2.0 |
-| The message of an SQL error, escaped by a library that is not in the repository. 75 findings of phpMyAdmin | Open |
+| `http_build_query()` was not known to encode what it is given. Most of the findings of phpMyAdmin that end in the message of an SQL error | Fixed after v1.2.0 |
+| The keys of an array, given to a function that only joins its elements | Fixed after v1.2.0 |
 
-With them fixed, 20 of the 33 false positives are gone, and the other four
+With them fixed, 30 of the 33 false positives are gone, and the other four
 findings are still reported. phpMyAdmin goes from 1,050 findings on 56 lines to
-674 on 41. All its queries run on one line, which has most of them:
+252 on 40. All its queries run on one line, which has most of them:
 `--format causes` says so.
 
 A finding counts as true when the code lets request data reach the sink in a

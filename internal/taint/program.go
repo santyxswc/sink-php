@@ -52,6 +52,9 @@ type unit struct {
 	// elements, by the variable that holds the key (see spelling.go).
 	spelled map[cellID][]string
 
+	// textual are the parameters whose keys do not come out (see textual.go).
+	textual []bool
+
 	// makers are the constructors that may have run before this method (see
 	// maker.go).
 	makers []*unit

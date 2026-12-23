@@ -670,7 +670,7 @@ func (a *analysis) read(e *env, v ir.Value, span ir.Span) fact {
 	if !ok {
 		return nil
 	}
-	return a.guarded(e, p, a.readRaw(e, v, span, false))
+	return a.guarded(e, p, a.readRaw(e, v, span, readAll))
 }
 
 // readText is read for a value that is turned into text. The text of an array
@@ -681,11 +681,11 @@ func (a *analysis) readText(e *env, v ir.Value, span ir.Span) fact {
 	if !ok {
 		return nil
 	}
-	return a.guarded(e, p, a.readRaw(e, v, span, true))
+	return a.guarded(e, p, a.readRaw(e, v, span, readAsText))
 }
 
 // readRaw is read, or readText, without the guards.
-func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
+func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, how reading) fact {
 	p, ok := v.(ir.Place)
 	if !ok {
 		return nil
@@ -700,14 +700,16 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, text bool) fact {
 		if each := a.spelledOut(p); each != nil {
 			var out fact
 			for _, q := range each {
-				out = join(out, a.readRaw(e, q, span, text))
+				out = join(out, a.readRaw(e, q, span, how))
 			}
 			return out
 		}
 	}
 	c := a.cellOf(e, p)
-	if text {
+	if how != readAll {
 		c = c.withoutKeys()
+	}
+	if how == readAsText {
 		if name, _ := fieldPath(p.Path); !a.eng.prog.textArrays || len(p.Path) == 0 && a.valueKinds[idOf(p)] == "array" {
 			if name != "" || len(p.Path) == 0 {
 				c = c.withoutElements(name)
@@ -1258,7 +1260,7 @@ func (a *analysis) readKeys(e *env, v ir.Value, span ir.Span) fact {
 		}
 		return a.cellOf(e, p).whole
 	}
-	return a.passing(e, p, a.readRaw(e, property(p, anyKey), span, false)) // a loop checks the elements only
+	return a.passing(e, p, a.readRaw(e, property(p, anyKey), span, readAll)) // a loop checks the elements only
 }
 
 // readElements returns the taint of the elements of an array, or of the
@@ -1268,7 +1270,7 @@ func (a *analysis) readElements(e *env, v ir.Value, span ir.Span) fact {
 	if !ok || a.source(p) != nil || p.Root == ir.RootVar && a.eng.stores[p.Name] {
 		return a.read(e, v, span)
 	}
-	return a.guarded(e, p, a.readRaw(e, property(p, anyElement), span, false))
+	return a.guarded(e, p, a.readRaw(e, property(p, anyElement), span, readAll))
 }
 
 // assign handles a copy. Between whole variables the fields are copied one

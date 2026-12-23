@@ -486,7 +486,7 @@ func (a *analysis) trusts(e *env, r *refinement) bool {
 		}
 	}
 	for _, v := range r.trusted {
-		if len(a.readRaw(e, v, r.span, false).sourced(a.all)) > 0 {
+		if len(a.readRaw(e, v, r.span, readAll).sourced(a.all)) > 0 {
 			return false
 		}
 	}

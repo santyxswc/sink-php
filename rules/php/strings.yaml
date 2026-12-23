@@ -146,8 +146,38 @@ sanitizers:
   - id: php.hash-hmac
     function: hash_hmac
     removes: all
+  - id: php.md5-file
+    function: md5_file
+    removes: all
+  - id: php.sha1-file
+    function: sha1_file
+    removes: all
+  - id: php.hash-file
+    function: hash_file
+    removes: all
+  - id: php.openssl-digest
+    function: openssl_digest
+    removes: all
+  - id: php.sodium-bin2hex
+    function: sodium_bin2hex
+    removes: all
 
   # Time, random numbers and base conversion.
+  - id: php.dechex
+    function: dechex
+    removes: all
+  - id: php.decbin
+    function: decbin
+    removes: all
+  - id: php.decoct
+    function: decoct
+    removes: all
+  - id: php.base-convert
+    function: base_convert
+    removes: all
+  - id: php.long2ip
+    function: long2ip
+    removes: all
   - id: php.strtotime
     function: strtotime
     removes: all

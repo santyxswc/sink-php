@@ -387,6 +387,10 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		}
 		var f fact
 		for _, j := range given[from.value] {
+			if arg, ok := c.in.Args[j].(ir.Place); ok && from.field == wholeObject && t.textual != nil && t.textual[from.value-1] && !spread(c.in.Call, j) {
+				f = join(f, a.guarded(e, arg, a.readRaw(e, arg, c.in.Span, readNoKeys)))
+				continue
+			}
 			if spread(c.in.Call, j) {
 				f = join(f, c.args[j])
 			} else {

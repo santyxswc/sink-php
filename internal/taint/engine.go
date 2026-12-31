@@ -87,6 +87,8 @@ type finding struct {
 	msg   string
 	from  string // the variable or function the data came from, without keys
 	trace []domain.TraceStep
+
+	through []domain.Through // see domain.Finding
 }
 
 // matchKey identifies the calls a model entry may apply to.
@@ -114,6 +116,9 @@ type Engine struct {
 	// result does not depend on it.
 	workers int
 	order   schedule
+
+	// through is Options.Through.
+	through bool
 
 	sourceVars  map[string][]*Source // several sources may name one variable, each with its keys
 	sourceCalls map[matchKey][]*Source
@@ -158,7 +163,21 @@ const maxRunsPerUnit = 48
 // stable order: by file, position and rule. It analyzes as many functions
 // at a time as workers says; the findings are the same for any number.
 func Analyze(ctx context.Context, model *Model, files []*ir.File, workers int) ([]domain.Finding, Stats) {
+	return AnalyzeWith(ctx, model, files, workers, Options{})
+}
+
+// Options ask the analysis for more than the findings.
+type Options struct {
+	// Through notes, on the steps of a trace, the functions of the program
+	// that the data came out of and where they are declared. It costs
+	// memory and is of use only to a report that lists those functions.
+	Through bool
+}
+
+// AnalyzeWith is Analyze with options. The findings do not depend on them.
+func AnalyzeWith(ctx context.Context, model *Model, files []*ir.File, workers int, opts Options) ([]domain.Finding, Stats) {
 	eng := newEngine(ctx, model, files, workers)
+	eng.through = opts.Through
 	eng.run()
 	return eng.findings(), eng.stats
 }
@@ -602,6 +621,7 @@ func (eng *Engine) findings() []domain.Finding {
 				Message:  f.msg,
 				Location: f.loc,
 				Trace:    f.trace,
+				Through:  f.through,
 			})
 		}
 	}

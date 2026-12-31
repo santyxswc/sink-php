@@ -55,6 +55,19 @@ type TraceStep struct {
 	Call     bool // the data goes into a function here
 }
 
+// Through is a function of the program that the data of a finding came out
+// of on its way to the sink, with the place where it is declared.
+type Through struct {
+	Name      string // "f" or "App\\Models\\User::save"
+	Path      string
+	StartLine int
+	EndLine   int
+
+	// Param is the parameter the data went in through, counted from 0, or
+	// -1 when it was in the object the method was called on.
+	Param int
+}
+
 // Finding is one reported problem.
 type Finding struct {
 	RuleID   string
@@ -72,6 +85,11 @@ type Finding struct {
 	// Trace is the path of the data, from the source to the sink. It is
 	// empty for findings that are not about a flow.
 	Trace []TraceStep
+
+	// Through are the functions of the program that the data went through,
+	// from the source to the sink, once for each parameter it went in by. It is filled only when
+	// the scan asks for it.
+	Through []Through
 
 	// Related are the other places where the same flaw shows: the data goes
 	// in through the same call and is used there too.

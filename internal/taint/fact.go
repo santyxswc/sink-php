@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/santyxswc/sink-php/internal/domain"
 	"github.com/santyxswc/sink-php/internal/ir"
 )
 
@@ -22,10 +23,27 @@ type Step struct {
 	Path string // file the step is in
 	Span ir.Span
 	Text string
-	What string // first step only: the expression the data came from
 	Prev *Step
 
-	depth int
+	// through is set on a step where the value came out of a call to a
+	// function declared in the program. One is shared by every step that
+	// a call adds.
+	through *domain.Through
+
+	depth int32
+
+	// what is set on a first step that names the expression the data came
+	// from: the offset in Text where that expression starts.
+	what int32
+}
+
+// What returns the expression the data came from, which a first step may
+// name, or "".
+func (s *Step) What() string {
+	if s.what == 0 {
+		return ""
+	}
+	return s.Text[s.what:]
 }
 
 // maxStepDepth bounds the length of a provenance chain. Loops can extend a
@@ -42,6 +60,28 @@ func (s *Step) extend(path string, span ir.Span, text string) *Step {
 		return s
 	}
 	return &Step{Path: path, Span: span, Text: text, Prev: s, depth: s.depth + 1}
+}
+
+// extendThrough is extend for a step where the value came out of a call to
+// fn. When the step is dropped, because the chain already ends at the same
+// place or is at its bound, the function is noted on a copy of the last step
+// unless that step already has one: the chain reads the same and still says
+// which function the value went through. The step that every result of the
+// call gets afterwards is at the same place, so it is dropped and the note
+// stays.
+func (s *Step) extendThrough(path string, span ir.Span, text string, fn *domain.Through) *Step {
+	if s == nil {
+		return &Step{Path: path, Span: span, Text: text, through: fn}
+	}
+	if s.depth >= maxStepDepth || (s.Span == span && s.Path == path) {
+		if s.through != nil {
+			return s
+		}
+		last := *s
+		last.through = fn
+		return &last
+	}
+	return &Step{Path: path, Span: span, Text: text, Prev: s, depth: s.depth + 1, through: fn}
 }
 
 // Labels say where the taint of an item comes from.
@@ -288,6 +328,19 @@ func (f fact) step(path string, span ir.Span, text string) fact {
 	out := make(fact, len(f))
 	for i, it := range f {
 		it.why = it.why.extend(path, span, text)
+		out[i] = it
+	}
+	return out
+}
+
+// stepThrough is step for a value that came out of a call to fn.
+func (f fact) stepThrough(path string, span ir.Span, text string, fn *domain.Through) fact {
+	if len(f) == 0 {
+		return nil
+	}
+	out := make(fact, len(f))
+	for i, it := range f {
+		it.why = it.why.extendThrough(path, span, text, fn)
 		out[i] = it
 	}
 	return out

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/santyxswc/sink-php/internal/domain"
 	"github.com/santyxswc/sink-php/internal/ir"
 )
 
@@ -401,6 +402,26 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 	}
 
 	outputs := map[int]cell{}
+	// The function is noted on what it returns of each parameter when it
+	// is one that the program declares by name: a closure has no name to
+	// test it by. What the function returns that no parameter brought in,
+	// such as a cookie it reads itself, did not go through it.
+	var through map[int]*domain.Through
+	if a.eng.through && t != nil && t.fn != nil && t.file != nil && (t.fn.Kind == ir.FuncNamed || t.fn.Kind == ir.FuncMethod) {
+		through = map[int]*domain.Through{}
+	}
+	// returned adds the step of a result that came in by the input from.
+	returned := func(f fact, to, from slot) fact {
+		if through == nil || to.value != theResult {
+			return f
+		}
+		fn := through[from.value]
+		if fn == nil {
+			fn = &domain.Through{Name: t.fn.Name, Path: t.file.Path, StartLine: t.fn.Span.Start.Line, EndLine: t.fn.Span.End.Line, Param: from.value - 1}
+			through[from.value] = fn
+		}
+		return f.stepThrough(a.path, c.in.Span, "returned by `"+c.desc+"`", fn)
+	}
 	put := func(to slot, f fact) {
 		if len(f) == 0 {
 			return
@@ -452,9 +473,9 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 					outputs[m.to.value] = o
 					continue
 				}
-				put(m.to, part.whole)
+				put(m.to, returned(part.whole, m.to, m.from))
 				for _, ff := range part.fields {
-					put(slot{m.to.value, ff.name}, keep(ff.f, m.kinds))
+					put(slot{m.to.value, ff.name}, returned(keep(ff.f, m.kinds), m.to, m.from))
 				}
 			}
 			continue
@@ -471,7 +492,7 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		if f = keep(f, m.kinds); m.loose {
 			f = f.loosen()
 		}
-		arrive(m.to, f)
+		arrive(m.to, returned(f, m.to, m.from))
 	}
 	for _, to := range order {
 		put(to, arrived[to])

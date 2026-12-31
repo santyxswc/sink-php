@@ -210,10 +210,26 @@ propagators:
 | `removes` | required: `all` or a non-empty list of kinds | not accepted |
 | `within` | optional: `quotes` or `script` | not accepted |
 | `when` | optional: see below | not accepted |
+| `declared` | optional: `true` when the entry is about a function that the program declares | not accepted |
 | `from` | `arg[N]`, `arg[*]` or `receiver`. Default `arg[*]`. | Same, but required. |
 | `to` | `return`, `receiver` or `arg[N]`. Default `return`. | Same. Default `return`. |
 
 A flow to `receiver` is a weak write: it adds taint to the receiver and removes nothing from it.
+
+**A function of the program.** The entries above describe code that the program does not have: the functions of PHP, a library that is not scanned. A function that the program declares is analyzed from its body, and an entry about it is not used. `declared: true` says that the entry is about such a function and holds whatever the analysis finds in its body: what the function returns of the argument named in `from` loses the kinds in `removes`.
+
+```yaml
+sanitizers:
+  - id: acme.clean
+    function: clean_input
+    from: arg[0]
+    removes: [html]
+    declared: true
+```
+
+With this entry `echo clean_input($_GET['name'])` is not reported, and `echo clean_input($fallback, $_GET['name'])` still is: the entry is about the first argument only. The rest stays as analyzed from the body: what the function returns of its other arguments, what it returns on its own account (a cookie that it reads itself), the sinks that its arguments reach inside it, what it stores and what it changes through references. A method is named with its class, the one that declares it. An entry with `declared: true` takes no `within` and no `when`.
+
+The entry is a claim that the analysis does not check. It is meant for functions whose behaviour was established by other means, such as tests that run them on attack inputs in the place where the program writes their result. A function that is safe in one place of a page and not in another (between tags, but not in an attribute without quotes) cannot be described: the entry holds wherever the result goes.
 
 **Escaping for a quoted literal.** `mysqli_real_escape_string` makes a value safe between quotes and nowhere else: `"WHERE id = $id"` is an injection whatever was escaped. A sanitizer with `within: quotes` says so. The kinds in `removes` are then removed only where the result is placed between quotes in a string that is being built. Where it is placed outside quotes, or reaches a sink without being placed in any string, it is tainted as before.
 

@@ -401,6 +401,10 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		return f
 	}
 
+	// What the declared sanitizers about this function take off its
+	// result, by input.
+	declaredRemoves := a.declaredRemovesFor(t.fn)
+
 	outputs := map[int]cell{}
 	// The function is noted on what it returns of each parameter when it
 	// is one that the program declares by name: a closure has no name to
@@ -467,15 +471,21 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 	for _, m := range t.sum.moves {
 		if m.same && m.to.field == "" && m.from.field == "" {
 			for _, part := range a.whole(e, c, m.from, given) {
-				if part.whole = keep(part.whole, m.kinds); m.to.value > theObject {
+				kinds := m.kinds
+				if m.to.value == theResult {
+					if removes, ok := declaredRemoves[m.from.value]; ok {
+						kinds &^= removes
+					}
+				}
+				if part.whole = keep(part.whole, kinds); m.to.value > theObject {
 					// The argument itself, with what was done to it.
-					o, _ := joinCells(outputs[m.to.value], part.mapFacts(func(f fact) fact { return keep(f, m.kinds) }))
+					o, _ := joinCells(outputs[m.to.value], part.mapFacts(func(f fact) fact { return keep(f, kinds) }))
 					outputs[m.to.value] = o
 					continue
 				}
 				put(m.to, returned(part.whole, m.to, m.from))
 				for _, ff := range part.fields {
-					put(slot{m.to.value, ff.name}, returned(keep(ff.f, m.kinds), m.to, m.from))
+					put(slot{m.to.value, ff.name}, returned(keep(ff.f, kinds), m.to, m.from))
 				}
 			}
 			continue
@@ -489,7 +499,13 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 			// a method that was only guessed does not move them around.
 			f = a.writtenTo(e, c.on, m.from.field)
 		}
-		if f = keep(f, m.kinds); m.loose {
+		kinds := m.kinds
+		if m.to.value == theResult {
+			if removes, ok := declaredRemoves[m.from.value]; ok {
+				kinds &^= removes
+			}
+		}
+		if f = keep(f, kinds); m.loose {
 			f = f.loosen()
 		}
 		arrive(m.to, returned(f, m.to, m.from))
@@ -538,6 +554,45 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 			out.changed[j], _ = joinCells(out.changed[j], outputs[i+1])
 		}
 	}
+}
+
+// declaredRemovesFor returns, for a function of the program, the kinds that
+// the declared sanitizers about it take off what it returns of each input:
+// the key is the value of the input slot, theObject for the object and p+1
+// for the parameter p. It is nil when no entry is about the function.
+func (a *analysis) declaredRemovesFor(fn *ir.Function) map[int]Kinds {
+	if len(a.eng.declared) == 0 {
+		return nil
+	}
+	flows := a.eng.declared[normName(fn.Name)]
+	if len(flows) == 0 {
+		return nil
+	}
+	removes := make(map[int]Kinds)
+	for _, fl := range flows {
+		// Only apply to flows that end at the return value.
+		if fl.To.Kind != PosReturn {
+			continue
+		}
+		var fromValues []int
+		switch fl.From.Kind {
+		case PosArg:
+			// Parameter N is input value N+1.
+			fromValues = []int{fl.From.Index + 1}
+		case PosAllArgs:
+			// All parameters: 1 through len(fn.Params).
+			fromValues = make([]int, len(fn.Params))
+			for i := range fn.Params {
+				fromValues[i] = i + 1
+			}
+		case PosReceiver:
+			fromValues = []int{theObject}
+		}
+		for _, v := range fromValues {
+			removes[v] |= planes(fl.Removes) // escaped or not, the kind is gone
+		}
+	}
+	return removes
 }
 
 // elsewhere leaves out of the sinks of a guessed callee the call itself. A

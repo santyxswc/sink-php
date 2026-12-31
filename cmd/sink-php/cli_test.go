@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -571,4 +572,71 @@ func BenchmarkScan(b *testing.B) {
 	seconds := b.Elapsed().Seconds() / float64(b.N)
 	b.ReportMetric(float64(lines)/seconds, "lines/s")
 	b.ReportMetric(float64(files), "files")
+}
+
+// TestDeclaredSanitizer scans, with the shipped rules, a program whose own
+// function a rule file calls a sanitizer of its first argument: the findings
+// through that argument are gone, the one through the second argument stays,
+// and the candidates say by which parameter the data went in.
+func TestDeclaredSanitizer(t *testing.T) {
+	source := t.TempDir()
+	program := `<?php
+function clean_input($v) { $v = trim($v); return str_replace(array('<', '>'), '', $v); }
+function pick($a, $b) { return $b . $a; }
+$name = clean_input($_GET['name']);
+echo $name;
+echo pick($_GET['first'], 'x');
+echo pick('x', $_GET['second']);
+`
+	if err := os.WriteFile(filepath.Join(source, "page.php"), []byte(program), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pack := t.TempDir()
+	entries := `version: 1
+
+sanitizers:
+  - id: test.clean_input
+    function: clean_input
+    from: arg[0]
+    removes: [html]
+    declared: true
+  - id: test.pick
+    function: pick
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	if err := os.WriteFile(filepath.Join(pack, "own.yaml"), []byte(entries), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, stderr := runCLI(t, "scan", source)
+	if code != exitFindings || strings.Count(out, "[php/reflected-xss]") != 3 {
+		t.Fatalf("without the rule file: status %d, want three findings\n%s%s", code, out, stderr)
+	}
+	code, out, stderr = runCLI(t, "scan", "--rules", pack, source)
+	if code != exitFindings || strings.Count(out, "[php/reflected-xss]") != 1 || !strings.Contains(out, `$_GET["second"]`) {
+		t.Fatalf("with the rule file: status %d, want only the finding of the second argument\n%s%s", code, out, stderr)
+	}
+
+	_, out, stderr = runCLI(t, "scan", "--format", "candidates", source)
+	var report struct {
+		Candidates []struct {
+			Function string
+			Findings []struct{ Params []int }
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("the candidates are not JSON: %v\n%s%s", err, out, stderr)
+	}
+	got := map[string][]int{}
+	for _, c := range report.Candidates {
+		for _, f := range c.Findings {
+			got[c.Function] = append(got[c.Function], f.Params...)
+		}
+	}
+	slices.Sort(got["pick"])
+	if !slices.Equal(got["clean_input"], []int{0}) || !slices.Equal(got["pick"], []int{0, 1}) {
+		t.Errorf("the parameters of the candidates are %v, want clean_input [0] and pick [0 1]", got)
+	}
 }

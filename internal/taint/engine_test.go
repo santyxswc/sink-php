@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/santyxswc/sink-php/internal/adapters/phpfrontend"
 	"github.com/santyxswc/sink-php/internal/adapters/rules"
@@ -30,7 +31,30 @@ const (
 // analyze lowers the sources and runs the taint analysis on them as one
 // program. Sources are named a.php, b.php, ... in order; a source that
 // starts with a line "@path" is given that path instead.
-func analyze(t testing.TB, sources ...string) []domain.Finding {
+func analyze(t *testing.T, sources ...string) []domain.Finding {
+	return analyzeWithModel(t, func() (*taint.Model, error) { return rules.Builtin() }, sources...)
+}
+
+// analyzeWithRules loads a model from the given YAML rule string and runs
+// the analysis. The rule string is a complete rule file (with version: 1).
+func analyzeWithRules(t *testing.T, ruleYAML string, sources ...string) []domain.Finding {
+	t.Helper()
+	model, err := loadModelFromString(t, ruleYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return analyzeWithModel(t, func() (*taint.Model, error) { return model, nil }, sources...)
+}
+
+// loadModelFromString parses a rule file from a string.
+func loadModelFromString(t *testing.T, yaml string) (*taint.Model, error) {
+	t.Helper()
+	fsys := fstest.MapFS{"pack/test.yaml": &fstest.MapFile{Data: []byte(yaml)}}
+	return rules.LoadFS(fsys, "pack")
+}
+
+// analyzeWithModel runs the analysis with a model provider function.
+func analyzeWithModel(t *testing.T, modelFn func() (*taint.Model, error), sources ...string) []domain.Finding {
 	t.Helper()
 	frontend, err := phpfrontend.New()
 	if err != nil {
@@ -41,7 +65,7 @@ func analyze(t testing.TB, sources ...string) []domain.Finding {
 		t.Fatal(err)
 	}
 	defer worker.Close()
-	model, err := rules.Builtin()
+	model, err := modelFn()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -927,4 +951,295 @@ func TestTextReturnedOrPrinted(t *testing.T) {
 		{"not known", `print_r($_GET['a'], $r);`, []string{at(2, xss)}},
 		{"a status", `echo imagepng($_GET['a']);`, nil},
 	})
+}
+
+// TestDeclaredSanitizer tests the declared: true feature on sanitizers.
+func TestDeclaredSanitizer(t *testing.T) {
+	// (a) function clean_input($v) { return $v; } with echo clean_input($_GET['a']);
+	// is reported without the entry (identity function doesn't sanitize) and not reported
+	// with a declared: true sanitizer removing html.
+	declaredClean := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.clean
+    function: clean_input
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	run(t, []testCase{
+		{"no entry reports", "function clean_input($v) { return $v; }\necho clean_input($_GET['a']);", []string{at(3, xss)}},
+	})
+	got := summarize(analyzeWithRules(t, declaredClean, `<?php
+function clean_input($v) { return $v; }
+echo clean_input($_GET['a']);
+`))
+	if len(got) != 0 {
+		t.Errorf("declared entry removes html: got %v, want nothing", got)
+	}
+
+	// (b) the same entry without declared still reports it (entry is ignored for declared functions).
+	undeclaredClean := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.clean
+    function: clean_input
+    from: arg[0]
+    removes: [html]
+`
+	got = summarize(analyzeWithRules(t, undeclaredClean, `<?php
+function clean_input($v) { return $v; }
+echo clean_input($_GET['a']);
+`))
+	if len(got) != 1 || got[0] != at(3, xss) {
+		t.Errorf("without declared still reports: got %v, want [%s]", got, at(3, xss))
+	}
+
+	// (c) a function that both echoes its argument and returns it: the finding inside the function stays.
+	declaredShow := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.clean
+    function: show_and_return
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	got = summarize(analyzeWithRules(t, declaredShow, `<?php
+function show_and_return($x) { echo $x; return $x; }
+show_and_return($_GET['q']);
+`))
+	// The finding is at the echo inside the function (line 2 after <?php)
+	if len(got) != 1 || got[0] != at(2, xss) {
+		t.Errorf("sink inside stays: got %v, want [%s]", got, at(2, xss))
+	}
+
+	// (d) a static method Html::esc
+	declaredEsc := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.esc
+    method: { class: Html, name: esc }
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	got = summarize(analyzeWithRules(t, declaredEsc, `<?php
+class Html { static function esc($v) { return $v; } }
+echo Html::esc($_GET['a']);
+`))
+	if len(got) != 0 {
+		t.Errorf("static method: got %v, want nothing", got)
+	}
+
+	// (e) the entry removing html does not hide a SQL injection through the same function.
+	declaredCleanSQL := `version: 1
+kinds:
+  - id: html
+  - id: sql
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+  - id: php/sql-injection
+    kind: sql
+    cwe: CWE-89
+    security-severity: "8.8"
+    message: SQL injection
+    help: Bind it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+  - id: test.mysqli_query
+    function: mysqli_query
+    arg: 1
+    kind: sql
+sanitizers:
+  - id: test.clean
+    function: clean_input
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	got = summarize(analyzeWithRules(t, declaredCleanSQL, `<?php
+function clean_input($v) { return $v; }
+mysqli_query($db, "SELECT * FROM t WHERE x = '" . clean_input($_GET['a']) . "'");
+`))
+	if len(got) != 1 || got[0] != at(3, sqli) {
+		t.Errorf("sql still reported: got %v, want [%s]", got, at(3, sqli))
+	}
+
+	// (f) function pick($a, $b) { return $b; } with echo pick('x', $_GET['b']);
+	// an entry with from: arg[0] still reports it, one with from: arg[1] does not.
+	declaredPick0 := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.pick
+    function: pick
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	got = summarize(analyzeWithRules(t, declaredPick0, `<?php
+function pick($a, $b) { return $b; }
+echo pick('x', $_GET['b']);
+`))
+	if len(got) != 1 || got[0] != at(3, xss) {
+		t.Errorf("from arg[0] reports: got %v, want [%s]", got, at(3, xss))
+	}
+
+	declaredPick1 := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.pick
+    function: pick
+    from: arg[1]
+    removes: [html]
+    declared: true
+`
+	got = summarize(analyzeWithRules(t, declaredPick1, `<?php
+function pick($a, $b) { return $b; }
+echo pick('x', $_GET['b']);
+`))
+	if len(got) != 0 {
+		t.Errorf("from arg[1] does not report: got %v, want nothing", got)
+	}
+
+	// (g) function theme() { return $_COOKIE['theme']; } with echo theme(); stays reported with a declared entry for theme.
+	declaredTheme := `version: 1
+kinds:
+  - id: html
+rules:
+  - id: php/reflected-xss
+    kind: html
+    cwe: CWE-79
+    security-severity: "6.1"
+    message: XSS
+    help: Escape it.
+sources:
+  - id: test.superglobals
+    variable: [$_GET, $_POST, $_REQUEST, $_COOKIE]
+sinks:
+  - id: test.echo
+    construct: echo
+    arg: all
+    kind: html
+sanitizers:
+  - id: test.theme
+    function: theme
+    from: arg[0]
+    removes: [html]
+    declared: true
+`
+	got = summarize(analyzeWithRules(t, declaredTheme, `<?php
+function theme() { return $_COOKIE['theme']; }
+echo theme();
+`))
+	if len(got) != 1 || got[0] != at(3, xss) {
+		t.Errorf("source inside stays reported: got %v, want [%s]", got, at(3, xss))
+	}
 }

@@ -132,6 +132,11 @@ type Engine struct {
 	withMethods map[string]bool // methods that add data to a rendered template
 	classes     map[string]bool // classes the model names
 
+	// declared has the sanitizers that are about functions the program
+	// declares (Flow.Declared), by the name of the function as normName
+	// writes it: "f" or "class::method".
+	declared map[string][]*Flow
+
 	patterns sync.Map // files matching an include pattern: includePattern to []*ir.File
 
 	// globals is what the variables of the global scope may hold when the
@@ -198,6 +203,7 @@ func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int)
 		noReturn:    map[string]bool{},
 		withMethods: map[string]bool{},
 		classes:     map[string]bool{},
+		declared:    map[string][]*Flow{},
 
 		globalReaders: map[*unit]struct{}{},
 
@@ -241,6 +247,14 @@ func newEngine(ctx context.Context, model *Model, files []*ir.File, workers int)
 		}
 		f := &model.Flows[i]
 		eng.flows[key(f.Matcher)] = append(eng.flows[key(f.Matcher)], f)
+		if f.Declared {
+			name := f.Matcher.Name
+			if f.Matcher.Kind == MatchMethod {
+				name = f.Matcher.Class + "::" + f.Matcher.Name
+			}
+			name = normName(name)
+			eng.declared[name] = append(eng.declared[name], f)
+		}
 	}
 
 	for i := range model.Templates {

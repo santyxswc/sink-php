@@ -474,7 +474,7 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 				kinds := m.kinds
 				if m.to.value == theResult {
 					if removes, ok := declaredRemoves[m.from.value]; ok {
-						kinds = kinds &^ removes
+						kinds &^= removes
 					}
 				}
 				if part.whole = keep(part.whole, kinds); m.to.value > theObject {
@@ -502,7 +502,7 @@ func (a *analysis) apply(e *env, c *site, t *unit, out *effect) {
 		kinds := m.kinds
 		if m.to.value == theResult {
 			if removes, ok := declaredRemoves[m.from.value]; ok {
-				kinds = kinds &^ removes
+				kinds &^= removes
 			}
 		}
 		if f = keep(f, kinds); m.loose {

@@ -2083,6 +2083,33 @@ $ sink-php scan --format causes cacti
 * The first 20 are listed. The findings behind the others, and the ones that share no step, are counted at the end.
 * It is a view of the same scan. The exit status, `--baseline`, `--fail-on` and the comments that silence a finding work as with the other formats.
 
+### Candidates
+
+A project often has functions of its own that are meant to make data harmless: `clean_input()`, `xss_clean()`, `h()`. The analysis does not know what such a function removes, so the data that comes out of it is reported as it went in. Whether the function does its job is a question that reading the report cannot answer and that running the function can. `--format candidates` writes what a tool needs to ask it: every function declared in the scanned code that the data of some finding came out of, where it is declared, and those findings.
+
+```console
+$ sink-php scan --format candidates app
+{
+  "version": 1,
+  "findings": 2,
+  "candidates": [
+    {
+      "function": "clean_input",
+      "declared": { "path": "app/lib.php", "startLine": 2, "endLine": 6 },
+      "findings": [
+        { "ruleId": "php/reflected-xss", "path": "app/page.php", "line": 5, "column": 33, "snippet": "<input value='<?php echo $name; ?>'>", "fingerprint": "a1c194ad399cc3f32940f28c", "params": [0] }
+      ]
+    }
+  ]
+}
+```
+
+`findings` at the top is the number of findings of the whole scan. A method is named with its class, as in `App\Html::escape`. A finding is listed under each function its data went through, once, and the functions that the most findings go through come first. `params` are the parameters the data went in by, counted from 0, and `-1` stands for the object a method was called on: a test of the function has to put its input there. `clean($_GET['id'], $fallback)` and `clean($fallback, $_GET['id'])` are different questions.
+
+A function is listed for what it returns of its arguments. What it returns on its own account, such as a cookie that it reads itself, did not go through it, and no input of a test would tell anything about that. Closures are left out, since there is no name to call them by, and so are the functions of PHP itself and the calls that the analysis could not resolve to a declaration. A call that may reach several declarations lists each of them.
+
+The engine notes the function on the step of the trace where its result comes out (`through` in `internal/taint/fact.go`, set in `apply` of `internal/taint/flow.go` for each move of the summary into the result), and only when this format is asked for: the findings and their traces are the same either way, which a scan of four projects with and without it confirms. The grouping is in `internal/app/candidates.go`.
+
 ### SARIF
 
 `--format sarif` writes SARIF 2.1.0. The run lists every rule of the model, with its CWE tag, precision and security severity. Each result has the rule id and level, the message, the location of the sink, and:

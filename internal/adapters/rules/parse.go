@@ -139,6 +139,7 @@ type rawSanitizer struct {
 	Removes    yaml.Node `yaml:"removes"`
 	Within     yaml.Node `yaml:"within"`
 	When       yaml.Node `yaml:"when"`
+	Declared   yaml.Node `yaml:"declared"`
 	rawMatcher `yaml:",inline"`
 }
 

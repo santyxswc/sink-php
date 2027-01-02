@@ -108,6 +108,10 @@ type Scanner struct {
 	// reports is returned.
 	Model *taint.Model
 
+	// Through asks the traces to say which functions of the program the
+	// data came out of, for the report of candidates.
+	Through bool
+
 	// Baseline holds the fingerprints of findings that are already known.
 	// They are counted and left out of the result.
 	Baseline map[string]bool
@@ -238,7 +242,7 @@ feed:
 		// The taint analysis sees the whole program at once: data that
 		// enters in one file may reach a sink in another.
 		result.Rules = s.Model.Rules
-		found, stats := taint.Analyze(ctx, s.Model, program, s.Workers)
+		found, stats := taint.AnalyzeWith(ctx, s.Model, program, s.Workers, taint.Options{Through: s.Through})
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}

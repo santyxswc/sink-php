@@ -218,7 +218,7 @@ func fresh(why *Step, what string) bool {
 			return false
 		}
 		if why.Prev == nil {
-			return why.What == what
+			return why.What() == what
 		}
 	}
 	return false

@@ -166,6 +166,13 @@ type Flow struct {
 	Script Kinds
 
 	When Condition
+
+	// Declared is set when the entry is about a function or method that
+	// the program declares. The engine applies it to the summary of that
+	// function: what the function returns of the argument the entry names
+	// in From loses the kinds in Removes. Everything else stays as analyzed
+	// from the body. A declared entry may not have Within or When.
+	Declared bool
 }
 
 // Guard says that a function checks one of its arguments: where the call

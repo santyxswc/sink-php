@@ -405,3 +405,152 @@ func TestEmptyDirectory(t *testing.T) {
 		t.Error("no directories accepted")
 	}
 }
+
+// TestDeclaredSanitizer checks the declared key on sanitizers.
+func TestDeclaredSanitizer(t *testing.T) {
+	// declared: true parses and is carried into the model.
+	m, err := loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sanitizers:
+  - id: acme.clean
+    function: clean_input
+    from: arg[0]
+    removes: [html]
+    declared: true
+`,
+	})
+	if err != nil {
+		t.Fatalf("LoadFS: %v", err)
+	}
+	f := findFlow(t, m, "acme.clean")
+	if !f.Declared {
+		t.Errorf("declared not carried into model: %+v", f)
+	}
+	if f.From.Kind != taint.PosArg || f.From.Index != 0 {
+		t.Errorf("from = %+v, want arg[0]", f.From)
+	}
+	if f.To.Kind != taint.PosReturn {
+		t.Errorf("to = %+v, want return", f.To)
+	}
+	if f.Removes != kind(t, m, "html") {
+		t.Errorf("removes = %v, want html", f.Removes)
+	}
+
+	// declared: false is the default.
+	m, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sanitizers:
+  - id: acme.clean2
+    function: clean_input
+    removes: all
+`,
+	})
+	if err != nil {
+		t.Fatalf("LoadFS: %v", err)
+	}
+	f = findFlow(t, m, "acme.clean2")
+	if f.Declared {
+		t.Errorf("declared default is true, want false: %+v", f)
+	}
+
+	// declared on a propagator is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+propagators:
+  - id: acme.prop
+    function: foo
+    from: arg[0]
+    declared: true
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "unknown key \"declared\"") {
+		t.Errorf("declared on propagator: err = %v", err)
+	}
+
+	// declared on a source is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sources:
+  - id: acme.src
+    function: foo
+    declared: true
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "unknown key \"declared\"") {
+		t.Errorf("declared on source: err = %v", err)
+	}
+
+	// declared on a sink is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sinks:
+  - id: acme.sink
+    function: foo
+    arg: 0
+    kind: sql
+    declared: true
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "unknown key \"declared\"") {
+		t.Errorf("declared on sink: err = %v", err)
+	}
+
+	// declared on a guard is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+guards:
+  - id: acme.guard
+    function: foo
+    arg: 0
+    removes: all
+    declared: true
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "unknown key \"declared\"") {
+		t.Errorf("declared on guard: err = %v", err)
+	}
+
+	// declared: true with within is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sanitizers:
+  - id: acme.clean3
+    function: foo
+    removes: [html]
+    declared: true
+    within: quotes
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "a declared sanitizer may not have within") {
+		t.Errorf("declared with within: err = %v", err)
+	}
+
+	// declared: true with when is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sanitizers:
+  - id: acme.clean4
+    function: foo
+    removes: [html]
+    declared: true
+    when: { arg: 1, is: [A] }
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "a declared sanitizer may not have when") {
+		t.Errorf("declared with when: err = %v", err)
+	}
+
+	// declared with non-boolean is an error.
+	_, err = loadFiles(t, map[string]string{
+		"a.yaml": header + `
+sanitizers:
+  - id: acme.clean5
+    function: foo
+    removes: [html]
+    declared: "yes"
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "declared is a boolean") {
+		t.Errorf("declared non-boolean: err = %v", err)
+	}
+}

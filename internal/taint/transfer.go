@@ -194,7 +194,7 @@ func (a *analysis) Entry() state {
 				// The framework fills this parameter from the request.
 				what := "`$" + p.Name + "`"
 				f = append(f, item{label: labelSource, from: origin{path: a.path, span: a.fn.Span}, kinds: entry.Kinds, why: &Step{
-					Path: a.path, Span: a.declaration(), Text: "request data enters through the parameter " + what, What: what,
+					Path: a.path, Span: a.declaration(), Text: "request data enters through the parameter " + what, what: int32(len("request data enters through the parameter ")),
 				}})
 			}
 			st["$"+p.Name] = cell{whole: f}
@@ -693,7 +693,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, how reading) fact {
 	if src := a.source(p); src != nil {
 		what := "`" + shown(p) + "`"
 		return a.lift(p, fact{{label: labelSource, from: origin{path: a.path, span: span}, kinds: src.Kinds, why: &Step{
-			Path: a.path, Span: span, Text: "user input enters through " + what, What: what,
+			Path: a.path, Span: span, Text: "user input enters through " + what, what: int32(len("user input enters through ")),
 		}}})
 	}
 	if p.Root == ir.RootVar && a.eng.stores[p.Name] {
@@ -734,7 +734,7 @@ func (a *analysis) readRaw(e *env, v ir.Value, span ir.Span, how reading) fact {
 	if kinds := a.objectSource(p); kinds != 0 {
 		what := "`" + shown(p) + "`"
 		c = c.taint(fact{{label: labelSource, from: origin{path: a.path, span: span}, kinds: kinds, why: &Step{
-			Path: a.path, Span: span, Text: "user input enters through " + what, What: what,
+			Path: a.path, Span: span, Text: "user input enters through " + what, what: int32(len("user input enters through ")),
 		}}})
 	}
 	if len(p.Path) == 0 {
@@ -1443,6 +1443,25 @@ func traceOf(s *Step) []domain.TraceStep {
 	return out
 }
 
+// throughOf returns the functions of the program that the data of a route
+// came out of, in the order of the trace and each one once, when the scan
+// asks for them.
+func (a *analysis) throughOf(r *route) []domain.Through {
+	if !a.eng.through {
+		return nil
+	}
+	var out []domain.Through
+	for ; r != nil; r = r.next {
+		at := len(out)
+		for s := r.why; s != nil; s = s.Prev {
+			if s.through != nil && !slices.Contains(out, *s.through) {
+				out = slices.Insert(out, at, *s.through)
+			}
+		}
+	}
+	return out
+}
+
 // unlooped drops the steps of a trace that repeat an earlier one. Data
 // that goes round a recursion passes the same places again and again,
 // which tells the reader nothing new.
@@ -1476,7 +1495,7 @@ func sourceOf(s *Step) string {
 	if s == nil {
 		return ""
 	}
-	return s.What
+	return s.What()
 }
 
 // argsAt returns the indexes of the arguments that may be bound to one
@@ -1638,7 +1657,7 @@ func (a *analysis) reach(it item, r sinkReach) {
 		// $_GET['a'] and $_GET['b'] on one line are one finding; $_GET
 		// and $_POST are two.
 		root, _, _ := strings.Cut(from, "[")
-		a.found = append(a.found, finding{rule: rule, loc: r.loc, msg: msg, from: root, trace: unlooped(r.route.steps())})
+		a.found = append(a.found, finding{rule: rule, loc: r.loc, msg: msg, from: root, trace: unlooped(r.route.steps()), through: a.throughOf(r.route)})
 	}
 }
 
@@ -1879,7 +1898,7 @@ func (a *analysis) model(e *env, in *ir.Instr, k matchKey, class string, args []
 			what = "`" + strings.TrimSuffix(desc, "()") + "(\"" + s.Equals + "\")`"
 		}
 		out = join(out, fact{{label: labelSource, from: origin{path: a.path, span: in.Span}, kinds: s.Kinds, why: &Step{
-			Path: a.path, Span: in.Span, Text: "user input is returned by " + what, What: what,
+			Path: a.path, Span: in.Span, Text: "user input is returned by " + what, what: int32(len("user input is returned by ")),
 		}}})
 	}
 	for _, fl := range a.eng.flows[k] {

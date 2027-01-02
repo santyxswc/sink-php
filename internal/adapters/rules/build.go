@@ -451,7 +451,25 @@ func (b *builder) sanitizer(path string, n *yaml.Node) {
 		b.fail(err)
 		return
 	}
-	flow := taint.Flow{ID: id, Matcher: m, From: from, To: to, Removes: removes}
+	declared := false
+	if r.Declared.Kind != 0 {
+		if r.Declared.Kind != yaml.ScalarNode || r.Declared.Tag != "!!bool" {
+			b.fail(nodeError(path, &r.Declared, "declared is a boolean, found %s", describe(&r.Declared)))
+			return
+		}
+		declared = r.Declared.Value == "true"
+		if declared {
+			if r.Within.Kind != 0 {
+				b.fail(nodeError(path, &r.Within, "a declared sanitizer may not have within"))
+				return
+			}
+			if r.When.Kind != 0 {
+				b.fail(nodeError(path, &r.When, "a declared sanitizer may not have when"))
+				return
+			}
+		}
+	}
+	flow := taint.Flow{ID: id, Matcher: m, From: from, To: to, Removes: removes, Declared: declared}
 	if flow.When, err = condition(path, &r.When); err != nil {
 		b.fail(err)
 		return

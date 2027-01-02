@@ -291,8 +291,10 @@ func newScanCommand(stdout, stderr io.Writer) *cobra.Command {
 				reporter = report.SARIF{ToolVersion: buildVersion()}
 			case "causes":
 				reporter = report.Causes{}
+			case "candidates":
+				reporter = report.Candidates{}
 			default:
-				return fmt.Errorf("unknown format %q: use text, sarif or causes", format)
+				return fmt.Errorf("unknown format %q: use text, sarif, causes or candidates", format)
 			}
 			if workers < 1 {
 				return fmt.Errorf("--workers must be at least 1")
@@ -321,7 +323,7 @@ func newScanCommand(stdout, stderr io.Writer) *cobra.Command {
 					return err
 				}
 			}
-			scanner := app.Scanner{Sources: fs.Sources{}, Frontend: frontend, Workers: workers, Model: model, Baseline: known, NoSuppressions: noSuppress}
+			scanner := app.Scanner{Sources: fs.Sources{}, Frontend: frontend, Workers: workers, Model: model, Baseline: known, NoSuppressions: noSuppress, Through: format == "candidates"}
 			result, err := scanner.Scan(cmd.Context(), filepath.Clean(args[0]))
 			if err != nil {
 				return err
@@ -362,7 +364,7 @@ func newScanCommand(stdout, stderr io.Writer) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&format, "format", "text", "output format: text, sarif, or causes: the steps that most findings share")
+	cmd.Flags().StringVar(&format, "format", "text", "output format: text, sarif, causes (the steps that most findings share), or candidates (user-defined functions that tainted data passes through)")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the report to this file instead of standard output")
 	cmd.Flags().BoolVar(&stats, "stats", false, "print parse statistics to standard error")
 	cmd.Flags().StringArrayVar(&ruleDirs, "rules", nil, "directory with more rule files, added to the built-in ones (repeatable)")
